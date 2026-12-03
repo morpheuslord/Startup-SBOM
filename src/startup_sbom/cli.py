@@ -565,10 +565,12 @@ def tui(
 
 
 def _mount_core_apps() -> None:
-    """Attach the policy commands (their module holds the logic)."""
+    """Attach the policy and diff commands (their modules hold the logic)."""
+    from startup_sbom.diff.command import diff_cmd
     from startup_sbom.policy.cli import app as policy_app
 
     app.add_typer(policy_app, name="policy")
+    app.command("diff")(diff_cmd)
 
 
 def _mount_optional_apps() -> None:

@@ -62,7 +62,7 @@ steps:
       fail-on: act
 ```
 
-Inputs: `target` (required), `formats` (default `sarif,cyclonedx,json`), `output-dir`, `offline`, `fail-on`, `extra-args` (whitespace-split flags such as `--no-epss --cdx-spec 1.7`), `version` (install a released version from PyPI; empty runs the code at the pinned ref), `python-version`, `upload-sarif` (default `true`), `sarif-category` and `nvd-api-key`. Outputs: `sarif-file`, `sbom-file`, `report-file`, `output-dir` and `exit-code`.
+Inputs: `target` (required), `formats` (default `sarif,cyclonedx,json`), `output-dir`, `offline`, `fail-on`, `extra-args` (whitespace-split flags such as `--no-epss --cdx-spec 1.7`), `version` (install a released version from PyPI; empty runs the code at the pinned ref), `python-version`, `upload-sarif` (default `true`), `sarif-category`, `nvd-api-key`, `policy` and `exceptions` ([Policy and exceptions](policy.md)), and `baseline-path`, `baseline-artifact`, `fail-on-new`, `pr-comment` and `github-token` ([Diff mode](diff.md): sticky PR comment with what changed since the baseline). Outputs: `sarif-file`, `sbom-file`, `report-file`, `output-dir`, `exit-code`, `diff-file` and `diff-exit-code`.
 
 The action installs uv, runs the scanner via `uvx`, writes a job-summary table, and uploads `results.sarif` to **GitHub code scanning** using `github/codeql-action/upload-sarif` (the CodeQL action is only the upload vehicle — no CodeQL analysis runs). Findings then appear as code-scanning alerts under the chosen category. Reports and the SARIF upload are produced *before* the `fail-on` exit code is applied, so artefacts survive a failing gate. Every input reaches the scanner through environment variables as discrete argv entries; nothing is interpolated into shell source.
 

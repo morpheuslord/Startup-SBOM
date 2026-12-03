@@ -41,9 +41,15 @@ The human-readable reports carry two items that come from the threat model and t
 * **Trigger column.** The threat tables of the console, Markdown and HTML reports have a *Trigger* column with each threat's strongest trigger — `kind subject (fired by)`, plus `+N` when there are more, e.g. `setuid /usr/bin/passwd (local user) +2` or `boot systemd:ssh.service (network)` — and `none` when nothing on the system runs the vulnerable code. See [Triggers](vulnerabilities-and-threats.md#triggers).
 * **Analysis mode.** The coverage section starts with an *Analysis mode* line: `static`, or `chroot (sandboxed probes: loader, packages, systemd)` when [chroot mode](chroot-mode.md) ran.
 
-## Native report schema 2.2
+## Native report schema 2.3
 
-`metadata.schema_version` is `2.2`. Compared with 2.1 it adds:
+`metadata.schema_version` is `2.3`. Compared with 2.2 it adds `policy`, the result of `--policy` / `--exceptions` (`null` when neither was given): `verdict`, `reasons`, `rules[]` (`id`, `action`, `matched` and `accepted` finding ids), `accepted[]` (finding id, kind, vulnerability, package and the full exception), `expired[]`, `unused[]`, `evaluated_on`, and the path and SHA-256 of each file. See [Policy and exceptions](policy.md). Reports written by 2.2 still load (for `diff`, `policy check` and the TUI).
+
+Finding ids used by policies, exceptions and [diff](diff.md) are the stable ids below: `threat-<sha256(vulnerability id|package id)[:12]>` for a vulnerability in a package, `chain-<sha256(entry + path)[:12]>` for attack chains, `SC-<SHA256(kind\0subject)[:12]>` for supply-chain findings.
+
+### Schema 2.2
+
+Compared with 2.1, schema 2.2 added:
 
 | Field | Meaning |
 |---|---|
@@ -76,7 +82,7 @@ Exit codes are stable and designed for CI:
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | The `--fail-on` threshold was reached |
+| `1` | The `--fail-on` threshold was reached, a `fail` policy rule matched, or a risk exception is expired or invalid ([Policy](policy.md)); for `diff`, `--fail-on-new` was reached |
 | `2` | Usage or target error |
 | `3` | Internal error (re-run with `--debug` for the traceback) |
 
@@ -84,5 +90,7 @@ Exit codes are stable and designed for CI:
 
 * **Severity** — `low`, `medium`, `high`, `critical`: exit 1 when any *active* vulnerability (status `affected`, `no_fix_available` or `under_investigation` — fixed and not-affected ones never trigger) reaches the level.
 * **SSVC decision** — `attend` or `act`: exit 1 when any threat's SSVC decision is Act (or Attend, for `--fail-on attend`). This gates on *contextual* urgency rather than raw severity: a critical CVE in an unreachable package will not fail the build, while a medium one in a network-exposed root service may.
+
+Findings covered by a valid risk exception (`--exceptions`) are left out of the gate but stay in every report.
 
 Reports are always written before the policy gate is applied, so CI artefacts (and the SARIF upload in the [GitHub Action](integration.md)) survive a failing gate.

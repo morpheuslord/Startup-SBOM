@@ -431,3 +431,29 @@ jobs:
           for f in "$SARIF_FILE" "$SBOM_FILE" "$REPORT_FILE"; do
             test -n "$f" && test -s "$f"
           done
+      - id: rescan
+        uses: ./ # zizmor: ignore[self-repository] -- checked-out root action.yml; $/ is not yet understood by actionlint
+        with:
+          target: tar:${{ runner.temp }}/alpine.tar
+          formats: markdown
+          output-dir: ${{ runner.temp }}/action-out-2
+          offline: "true"
+          upload-sarif: "false"
+          policy: policy/startup-sbom.policy.yaml
+          baseline-path: ${{ steps.scan.outputs.report-file }}
+          fail-on-new: low
+          pr-comment: "false"
+      - name: Check policy and diff outputs
+        env:
+          EXIT_CODE: ${{ steps.rescan.outputs.exit-code }}
+          REPORT_FILE: ${{ steps.rescan.outputs.report-file }}
+          DIFF_FILE: ${{ steps.rescan.outputs.diff-file }}
+          DIFF_RC: ${{ steps.rescan.outputs.diff-exit-code }}
+        run: |
+          set -euo pipefail
+          test "$EXIT_CODE" = "0"
+          test "$DIFF_RC" = "0"
+          test -s "$REPORT_FILE"  # json is added automatically for the diff
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["policy"]["verdict"] in ("pass", "warn")' "$REPORT_FILE"
+          grep -q '<!-- startup-sbom-diff -->' "$DIFF_FILE"
+          grep -q 'No changes between the two scans' "$DIFF_FILE"
