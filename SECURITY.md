@@ -164,4 +164,11 @@ mount `:ro`. Drop `--network none` and `--offline` to allow vulnerability lookup
 - Container images are multi-arch, non-root, and ship BuildKit SBOM and provenance plus a
   Sigstore-signed attestation:
   `gh attestation verify oci://ghcr.io/morpheuslord/startup-sbom:<version> -R morpheuslord/Startup-SBOM`.
-- Every GitHub release includes a CycloneDX SBOM of the tool's own runtime dependencies.
+- Every GitHub release includes a CycloneDX SBOM of the tool's own runtime dependencies
+  (`startup-sbom-<version>.deps.cdx.json`) and the build provenance as release assets:
+  the full Sigstore bundle (`startup-sbom-<version>.provenance.sigstore.json`) and its
+  DSSE envelope with the SLSA provenance statement (`startup-sbom-<version>.intoto.jsonl`).
+  Verify a download offline with
+  `gh attestation verify <file> -R morpheuslord/Startup-SBOM --bundle startup-sbom-<version>.provenance.sigstore.json`.
+- OpenSSF Scorecard runs weekly and on every push to `main`; results are public at
+  <https://scorecard.dev/viewer/?uri=github.com/morpheuslord/Startup-SBOM>.

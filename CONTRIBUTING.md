@@ -110,10 +110,16 @@ system or image format, open an issue or a discussion first so we can agree on t
 ## Releasing (maintainers)
 
 1. `uv version --bump minor` (or `major` / `patch`, or `--bump rc` for a pre-release).
+   Never hand-edit the version in `pyproject.toml`: `uv version` also updates `uv.lock`,
+   and a stale lockfile fails every CI job.
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a `## [X.Y.Z] - YYYY-MM-DD`
    heading and update `version` / `date-released` in `CITATION.cff`.
 3. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. The `Release` workflow verifies the tag matches `pyproject.toml`, builds once, attests,
    publishes to PyPI via Trusted Publishing (approval required on the `pypi` environment)
-   and creates the GitHub release with the dists and a dependency SBOM. The `Container`
-   workflow publishes the signed multi-arch image to `ghcr.io/morpheuslord/startup-sbom`.
+   and creates the GitHub release with the dists, a dependency SBOM and the signed
+   provenance (`.provenance.sigstore.json` and `.intoto.jsonl`). The `image` job in the
+   `CI` workflow publishes the signed multi-arch image to `ghcr.io/morpheuslord/startup-sbom`.
+
+Releases are only cut by pushing a tag. A release made by hand on the Releases page is
+left alone by the workflow, so it gets no signed provenance assets.
