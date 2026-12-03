@@ -31,7 +31,7 @@ published container image and scans an image archive.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SSBOM_IMAGE` | `ghcr.io/morpheuslord/startup-sbom:2.0.6` | scanner image; pin by digest in production |
+| `SSBOM_IMAGE` | `ghcr.io/morpheuslord/startup-sbom:2.1.0` | scanner image; pin by digest in production |
 | `SSBOM_TARGET` | `docker-archive:image.tar` | any scan target (`tar:`, `oci-archive:`, `dir:`) |
 | `SSBOM_FAIL_ON` | `high` | `none`, `low`, `medium`, `high`, `critical`, `attend`, `act` |
 | `SSBOM_OUTPUT` | `startup-sbom-out` | report directory (kept as an artifact) |
