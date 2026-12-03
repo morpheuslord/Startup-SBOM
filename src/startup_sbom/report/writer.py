@@ -18,10 +18,12 @@ from startup_sbom.errors import OutputError
 from startup_sbom.models import Report
 from startup_sbom.report.cdxvex import render_cdx_vex
 from startup_sbom.report.cyclonedx import render_cyclonedx
+from startup_sbom.report.defectdojo import render_defectdojo
 from startup_sbom.report.graphs import render_dot, render_mermaid
 from startup_sbom.report.html import render_html
 from startup_sbom.report.markdown import render_markdown
 from startup_sbom.report.native import RenderOptions, render_native
+from startup_sbom.report.ocsf import render_ocsf
 from startup_sbom.report.openvex import render_openvex
 from startup_sbom.report.sarif import render_sarif
 from startup_sbom.report.spdx import render_spdx
@@ -81,6 +83,13 @@ FORMATS: dict[str, FormatSpec] = {
         FormatSpec("html", "report.html", render_html, "self-contained HTML report"),
         FormatSpec("dot", "attack-graph.dot", render_dot, "Graphviz attack graph"),
         FormatSpec("mermaid", "attack-graph.mmd", render_mermaid, "Mermaid attack graph"),
+        FormatSpec(
+            "defectdojo",
+            "findings.defectdojo.json",
+            render_defectdojo,
+            "DefectDojo Generic Findings Import",
+        ),
+        FormatSpec("ocsf", "findings.ocsf.jsonl", render_ocsf, "OCSF 1.10.0 Vulnerability Finding"),
         FormatSpec(
             "pdf",
             "report.pdf",

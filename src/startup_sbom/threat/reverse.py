@@ -564,7 +564,12 @@ def _remediation(vuln: Vulnerability) -> str:
 
 
 def _threat_id(vuln: Vulnerability, pkg: Package) -> str:
-    digest = hashlib.sha256(f"{vuln.id}|{pkg.id}".encode()).hexdigest()[:12]
+    return threat_id(vuln.id, pkg.id)
+
+
+def threat_id(vuln_id: str, package_id: str) -> str:
+    """Stable id of the threat for one ``(vulnerability, package)`` match."""
+    digest = hashlib.sha256(f"{vuln_id}|{package_id}".encode()).hexdigest()[:12]
     return f"threat-{digest}"
 
 

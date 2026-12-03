@@ -17,6 +17,8 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `dot` | `attack-graph.dot` | Graphviz attack / blast-radius graph |
 | `mermaid` | `attack-graph.mmd` | Mermaid attack / blast-radius graph |
 | `pdf` | `report.pdf` | Typst-rendered PDF (optional extra `startup-sbom[pdf]`) |
+| `defectdojo` | `findings.defectdojo.json` | DefectDojo *Generic Findings Import* ([DefectDojo](defectdojo.md)) |
+| `ocsf` | `findings.ocsf.jsonl` | OCSF 1.10.0 Vulnerability Finding events, one per line ([SIEM / OCSF](siem-ocsf.md)) |
 
 Without `-o -`, a Rich console summary is printed as well (`report/console.py`); suppress it with `--quiet`. All files are written atomically. Two streams sit beside the report rather than in it: the `--journal` JSON-lines file of stages, raw operations and digests, and the live analyst's notes printed after the console summary — see [Live Scanning](live-scanning.md).
 
@@ -27,6 +29,8 @@ Without `-o -`, a Rich console summary is printed as well (`report/console.py`);
 **SARIF** emits one rule per vulnerability id plus one rule per attack-chain and supply-chain finding kind. Results point at in-image paths relative to `ROOTFS` and carry a stable `primaryLocationLineHash` (the analysed filesystem is not part of the repository). GitHub's limits — 25 000 results/rules per run, 20 tags per rule, 1 000 locations per result — are respected.
 
 **VEX** is conservative by design: "not observed on an execution path" is not proof of "not affected" (login shells, `dlopen`, files parsed by other processes are not fully visible to static analysis). Installed-only vulnerabilities are therefore `under_investigation`; the operator can opt in to `not_affected` with justification `vulnerable_code_not_in_execute_path` via `--vex-unreachable-not-affected`, but KEV-listed vulnerabilities never are. The CycloneDX VEX variant is an independent document whose `affects` refs are BOM-Links (`urn:cdx:<serial>/<version>#<bom-ref>`), which is what Trivy requires and what Dependency-Track ingests via `PUT /api/v1/vex`.
+
+**DefectDojo** and **OCSF** describe each open vulnerability match as one finding whose id is the threat id (`threat-<sha(vuln|pkg)>`), so a finding keeps its identity across scans of the same input. DefectDojo additionally gets one finding per attack chain and per supply-chain finding; SSVC, KEV, reachability, threat and chain ids travel as tags. OCSF events are validated in the test suite against the official OCSF 1.10.0 schema.
 
 **Markdown** renders on GitHub, in PR comments and in Actions job summaries; Mermaid attack graphs render natively on GitHub. Every string from the scanned system is neutralised against Markdown/HTML injection, table pipes and `@`-mentions.
 

@@ -56,6 +56,8 @@ class Format(StrEnum):
     dot = "dot"
     mermaid = "mermaid"
     pdf = "pdf"
+    defectdojo = "defectdojo"
+    ocsf = "ocsf"
 
 
 class FailOn(StrEnum):
