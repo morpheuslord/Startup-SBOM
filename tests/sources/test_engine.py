@@ -111,8 +111,15 @@ class FakeEngine:
         self.fail: dict[str, int] = {}
 
     def __call__(
-        self, argv: list[str], out: IO[bytes], *, timeout: float, max_bytes: int
+        self,
+        argv: list[str],
+        out: IO[bytes],
+        *,
+        timeout: float,
+        max_bytes: int,
+        stdin: bytes | None = None,
     ) -> RunResult:
+        assert stdin is None  # engines never get input
         self.calls.append(list(argv))
         args = argv[1:]
         assert os.path.isabs(argv[0])
@@ -267,7 +274,9 @@ def test_hostile_inspect_output(fake: FakeEngine, scratch: Path) -> None:
 def test_invalid_json_from_engine(
     fake: FakeEngine, scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def bad(argv: list[str], out: IO[bytes], *, timeout: float, max_bytes: int) -> RunResult:
+    def bad(
+        argv: list[str], out: IO[bytes], *, timeout: float, max_bytes: int, **_: Any
+    ) -> RunResult:
         out.write(b"[{not json")
         return RunResult(0, b"", 10)
 

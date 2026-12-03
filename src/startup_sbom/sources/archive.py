@@ -265,7 +265,10 @@ def _is_oci_layout(store: Store) -> bool:
     return store.has("oci-layout") and store.has("index.json")
 
 
-def _image_opened(src: ImageSource, ws: Workspace, reference: str, max_entries: int) -> Opened:
+def image_opened(
+    src: ImageSource, ws: Workspace, reference: str, max_entries: int, *, engine: str = "archive"
+) -> Opened:
+    """Open a resolved image as a layered tar VFS plus target and image metadata."""
     fs = layered_fs(src.layers, ws, whiteouts=True, name=src.kind, max_entries=max_entries)
     target = TargetInfo(
         kind=src.kind,
@@ -274,7 +277,7 @@ def _image_opened(src: ImageSource, ws: Workspace, reference: str, max_entries: 
         platform=src.platform,
     )
     warnings = [*src.warnings, *fs.warnings]
-    return Opened(fs, target, image_container_info(src), warnings)
+    return Opened(fs, target, image_container_info(src, engine=engine), warnings)
 
 
 def load_image(
@@ -336,7 +339,7 @@ def open_image_path(
     else:
         store = TarStore(outer_tar(path, ws), max_entries=max_entries)
     src = load_image(store, ws, kind, platform=platform)
-    return _image_opened(src, ws, reference, max_entries)
+    return image_opened(src, ws, reference, max_entries)
 
 
 def open_archive_auto(
@@ -358,7 +361,7 @@ def open_archive_auto(
         del store
         return open_rootfs_tar(path, ws, reference=reference, max_entries=max_entries)
     src = load_image(store, ws, kind, platform=platform)
-    return _image_opened(src, ws, reference, max_entries)
+    return image_opened(src, ws, reference, max_entries)
 
 
 def sniff_directory(path: str) -> str:

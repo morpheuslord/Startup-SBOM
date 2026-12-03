@@ -868,7 +868,7 @@ class AIAssessment(_Model):
 
 # --------------------------------------------------------------------------- report
 class TargetInfo(_Model):
-    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | container
+    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | registry | container
     reference: str
     digest: str | None = None
     platform: str | None = None
