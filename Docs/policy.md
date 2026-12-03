@@ -84,7 +84,7 @@ report format. Enum values are case-insensitive and `-` equals `_` (`container-e
 | `reachability` | one of: `network_service`, `boot_service`, `linked_by_service`, `on_demand_service`, `setuid`, `kernel`, `installed` | vulnerability | `Threat.reachability` | How the vulnerable package is reachable. |
 | `network_exposed` | true/false | vulnerability, chain | `Threat.network_exposed`, `AttackChain.entry` | Reachable from the network (a chain: it starts at `remote`). |
 | `ssvc` | one of: `Track`, `Track*`, `Attend`, `Act` | vulnerability, chain | `SSVC.decision`, `AttackChain.ssvc_decision` | SSVC decision. |
-| `chain_reaches` | one of: `container_escape`, `host`, `persistence`, `root` | vulnerability, chain | `AttackChain.goal` | Goal of the chain, or of any chain the vulnerability is a step of. |
+| `chain_reaches` | one of: `cloud_credentials`, `container_escape`, `host`, `persistence`, `root` | vulnerability, chain | `AttackChain.goal` | Goal of the chain, or of any chain the vulnerability is a step of. |
 | `risk_gte` | at least | vulnerability, chain | `Threat.risk_score`, `AttackChain.score` | Risk score 0–100 at or above this. |
 | `fix_available` | true/false | vulnerability | `Vulnerability.fixed_versions` | A fixed version is published. |
 | `mitigated` | true/false | chain | `AttackChain.mitigated` | A hardening setting weakens the chain. |

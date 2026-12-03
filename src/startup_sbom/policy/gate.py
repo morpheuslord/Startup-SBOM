@@ -56,9 +56,15 @@ class Gate:
             wanted = {SSVCDecision.ACT}
             if self.level is FailOn.attend:
                 wanted.add(SSVCDecision.ATTEND)
+            # A threat of a match that VEX (or the matcher) settled as not_affected/fixed
+            # never gates, even if an older report still carries it.
+            settled = {
+                (v.id, v.package) for v in report.vulnerabilities if v.status not in ACTIVE_STATUSES
+            }
             return any(
                 t.ssvc is not None
                 and t.ssvc.decision in wanted
+                and (t.vulnerability, t.package) not in settled
                 and view.accepted_pair(t.vulnerability, t.package) is None
                 for t in (report.threats if threats is None else threats)
             )

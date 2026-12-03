@@ -1,0 +1,28 @@
+Startup-SBOM {{ .Chart.AppVersion }} is installed as {{ include "startup-sbom.fullname" . }}.
+{{ if .Values.cronjob.enabled }}
+Image scans: CronJob {{ include "startup-sbom.fullname" . }}-images ({{ .Values.cronjob.schedule | quote }}), {{ len .Values.cronjob.images }} image(s).
+  Run one now:
+    kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "startup-sbom.fullname" . }}-images {{ include "startup-sbom.fullname" . }}-manual
+{{- if not .Values.cronjob.images }}
+  WARNING: cronjob.images is empty, so the CronJob has nothing to scan.
+{{- end }}
+{{- end }}
+{{ if .Values.daemonset.enabled }}
+Node scans: DaemonSet {{ include "startup-sbom.fullname" . }}-node reads each node's {{ .Values.daemonset.hostRoot }} read-only every {{ .Values.daemonset.interval }}s.
+  Its namespace must allow hostPath volumes (Pod Security Admission level "privileged").
+{{- if and .Values.daemonset.offline (not .Values.intel.existingClaim) (not .Values.intel.bundle.enabled) }}
+  WARNING: node scans run --offline without intel data (intel.existingClaim or
+  intel.bundle), so reports will list packages and services but no vulnerabilities.
+{{- end }}
+{{- end }}
+
+Reports:
+{{- if .Values.output.pvc.enabled }}
+  - PVC {{ include "startup-sbom.outputClaim" . }}: images/<name>/<run>/ and nodes/<node>/...; LATEST names the newest run.
+{{- end }}
+{{- if .Values.output.s3.enabled }}
+  - S3 via the upload-s3 container{{ with .Values.output.s3.bucket }} (s3://{{ . }}/{{ $.Values.output.s3.prefix }}/){{ end }}.
+{{- end }}
+{{- if .Values.output.dependencyTrack.enabled }}
+  - Dependency-Track at {{ .Values.output.dependencyTrack.url }} (CycloneDX upload).
+{{- end }}

@@ -29,6 +29,7 @@ from startup_sbom.report.native import (
     package_label,
     package_reachability,
     service_reachability,
+    status_label,
     threat_sort_key,
     timestamp,
     trigger_label,
@@ -628,7 +629,7 @@ def render_html(report: Report, options: RenderOptions) -> str:
                 ("-", "-1") if score is None else (f"{score:.1f}", f"{score:.2f}"),
                 e(package_label(pkgs.get(v.package), v.package_name)),
                 e(", ".join(v.fixed_versions) or "-"),
-                e(v.status.value)
+                e(status_label(v))
                 + (
                     ' <span class="badge sev-unknown">accepted risk</span>'
                     if view.accepted_pair(v.id, v.package)

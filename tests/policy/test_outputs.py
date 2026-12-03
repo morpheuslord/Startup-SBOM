@@ -163,11 +163,10 @@ def test_sarif_with_hostile_reason_validates(report: Report) -> None:
 
 # --------------------------------------------------------------------- VEX stays conservative
 def test_vex_never_turns_accepted_risk_into_not_affected(report: Report) -> None:
-    before_open = render(report, "openvex")
-    before_cdx = render(report, "cdx-vex")
+    vex_formats = [f for f in ("openvex", "cdx-vex", "csaf-vex") if f in FORMATS]
+    before = {f: render(report, f) for f in vex_formats}
     PolicyEngine(None, ExceptionsDocument.from_text(exceptions_text()), today=TODAY).apply(report)
-    assert render(report, "openvex") == before_open
-    assert render(report, "cdx-vex") == before_cdx
+    assert {f: render(report, f) for f in vex_formats} == before
     statements = {
         s["vulnerability"]["name"]: s for s in json.loads(render(report, "openvex"))["statements"]
     }
@@ -216,6 +215,8 @@ def test_human_formats_escape_hostile_exception_text(report: Report) -> None:
     assert "expired on" in console
 
 
-@pytest.mark.parametrize("fmt", sorted(f for f in FORMATS if f != "pdf"))
+@pytest.mark.parametrize(
+    "fmt", sorted(f for f in FORMATS if f != "pdf" and not FORMATS[f].directory)
+)
 def test_every_format_renders_with_a_policy(evaluated: Report, fmt: str) -> None:
     assert render_bytes(evaluated, fmt)

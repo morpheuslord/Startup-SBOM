@@ -11,6 +11,10 @@ class TargetError(StartupSBOMError):
     """The scan target could not be opened, validated or acquired."""
 
 
+class InputError(TargetError):
+    """A user-supplied input document (SBOM to enrich, report, policy, exceptions) is invalid."""
+
+
 class RootFSError(StartupSBOMError):
     """An operation on the analysed root filesystem failed or was refused."""
 
@@ -45,10 +49,6 @@ class OutputError(StartupSBOMError):
 
 class ScanCancelledError(StartupSBOMError):
     """The scan was cancelled through its cancel event."""
-
-
-class InputError(StartupSBOMError):
-    """A file the user handed in (report, policy, exceptions) is missing or invalid."""
 
 
 class PolicyError(InputError):

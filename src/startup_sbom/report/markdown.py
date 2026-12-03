@@ -21,6 +21,7 @@ from startup_sbom.report.native import (
     package_label,
     package_reachability,
     service_reachability,
+    status_label,
     threat_sort_key,
     timestamp,
     trigger_label,
@@ -540,7 +541,7 @@ def render_markdown(report: Report, options: RenderOptions) -> str:
                     "-" if score is None else f"{score:.1f}",
                     md(package_label(pkgs.get(v.package), v.package_name)),
                     md(", ".join(v.fixed_versions) or "-"),
-                    md(v.status.value)
+                    md(status_label(v))
                     + (" (accepted risk)" if view.accepted_pair(v.id, v.package) else ""),
                     md(vuln_reachability(r, v, pkg_reach=pkg_reach).value.replace("_", " ")),
                     _pct(v.epss),

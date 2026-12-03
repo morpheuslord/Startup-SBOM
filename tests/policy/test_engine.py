@@ -336,3 +336,34 @@ def test_gate_with_explicit_subsets(report: Report) -> None:
     assert not gate.reached(report, vulnerabilities=[fixed])
     with pytest.raises(ValueError, match="'urgent' is not a valid FailOn"):
         Gate("urgent")
+
+
+def test_vex_not_affected_never_gates_and_is_not_a_finding(report: Report) -> None:
+    from startup_sbom.models import VexClaim, VexOrigin
+
+    for v in report.vulnerabilities:
+        if v.id == "CVE-2024-6387":  # the only Act threat; its threat is kept to be strict
+            v.status_before_vex, v.status = v.status, VulnStatus.NOT_AFFECTED
+            v.vex = [
+                VexClaim(
+                    origin=VexOrigin("vendor"),
+                    author="Debian",
+                    source="feed",
+                    status=VulnStatus.NOT_AFFECTED,
+                    product=SSHD,
+                    applied=True,
+                )
+            ]
+    assert SSHD_6387 not in {f.id for f in FindingIndex(report)}
+    assert not policy_violated(report, "act")
+    assert policy_violated(report, "attend")  # CVE-2024-3094 is still Attend
+
+
+def test_accepting_a_vex_settled_match_is_an_unused_exception(report: Report) -> None:
+    for v in report.vulnerabilities:
+        if v.id == "CVE-2024-6387":
+            v.status = VulnStatus.NOT_AFFECTED
+    engine = PolicyEngine(None, exceptions(exc({"vuln": "CVE-2024-6387"})), today=TODAY)
+    result = engine.evaluate(report)
+    assert result.accepted == []
+    assert len(result.unused) == 1
