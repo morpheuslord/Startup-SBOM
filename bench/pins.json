@@ -1,0 +1,105 @@
+{
+  "platform": "linux/amd64",
+  "resolved": "2026-12-03",
+  "trivy": {
+    "ref": "aquasec/trivy:0.77.0",
+    "digest": "sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+  },
+  "grype": {
+    "ref": "anchore/grype:v0.122.1",
+    "digest": "sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c"
+  },
+  "images": [
+    {
+      "ref": "debian:12",
+      "digest": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+      "name": "debian-12",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "ubuntu:24.04",
+      "digest": "sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2",
+      "name": "ubuntu-24.04",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "registry.access.redhat.com/ubi9/ubi:latest",
+      "digest": "sha256:7e9e550cff08de263c70e4808b5d93d3cc9efd371e23e5ef2700919896696609",
+      "name": "ubi-9",
+      "pkgdb": "rpm",
+      "helper": null
+    },
+    {
+      "ref": "rockylinux:9",
+      "digest": "sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4",
+      "name": "rockylinux-9",
+      "pkgdb": "rpm",
+      "helper": null
+    },
+    {
+      "ref": "amazonlinux:2023",
+      "digest": "sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d",
+      "name": "amazonlinux-2023",
+      "pkgdb": "rpm",
+      "helper": null
+    },
+    {
+      "ref": "alpine:3.20",
+      "digest": "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc",
+      "name": "alpine-3.20",
+      "pkgdb": "apk",
+      "helper": null
+    },
+    {
+      "ref": "gcr.io/distroless/base-debian12:latest",
+      "digest": "sha256:fabbf1c0c357a3d42550111351daed089b20a2c954df13ee2fcff60602515e84",
+      "name": "distroless-base-debian12",
+      "pkgdb": "dpkg-status-d",
+      "helper": "debian-12"
+    },
+    {
+      "ref": "cgr.dev/chainguard/wolfi-base:latest",
+      "digest": "sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709",
+      "name": "wolfi-base",
+      "pkgdb": "apk",
+      "helper": null
+    },
+    {
+      "ref": "nginx:stable",
+      "digest": "sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9",
+      "name": "nginx",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "postgres:17",
+      "digest": "sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9",
+      "name": "postgres-17",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "python:3.12-slim",
+      "digest": "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+      "name": "python-3.12-slim",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "node:22-slim",
+      "digest": "sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+      "name": "node-22-slim",
+      "pkgdb": "dpkg",
+      "helper": null
+    },
+    {
+      "ref": "redis:7",
+      "digest": "sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738",
+      "name": "redis-7",
+      "pkgdb": "dpkg",
+      "helper": null
+    }
+  ]
+}
