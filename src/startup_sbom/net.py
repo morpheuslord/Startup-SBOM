@@ -68,7 +68,23 @@ ALLOWED_PATH_PREFIXES: Mapping[str, tuple[str, ...]] = {
 SECRET_HEADER_HOSTS: Mapping[str, frozenset[str]] = {
     "authorization": frozenset({"api.github.com"}),
     "apikey": frozenset({"services.nvd.nist.gov"}),
+    "x-api-key": frozenset(),  # Dependency-Track: only ever to the --url ScopedOrigin
 }
+# Secret headers a ScopedOrigin with ``credentials=True`` may receive.
+SCOPED_SECRET_HEADERS = frozenset({"authorization", "x-api-key"})
+
+# The optional ``scan --sign`` path talks to Sigstore's public-good instance through
+# sigstore-python's own HTTP stack, not through HttpClient.  The hosts are listed here so
+# every host the tool can contact is named in one place (SECURITY.md item 6).
+SIGSTORE_HOSTS = frozenset(
+    {
+        "tuf-repo-cdn.sigstore.dev",
+        "fulcio.sigstore.dev",
+        "rekor.sigstore.dev",
+        "timestamp.sigstore.dev",
+        "oauth2.sigstore.dev",
+    }
+)
 # Environment variable -> (bound host, header name, value template).
 _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
     ("GITHUB_TOKEN", "api.github.com", "Authorization", "Bearer {}"),
@@ -81,9 +97,10 @@ class ScopedOrigin:
     """An extra origin that one :class:`HttpClient` may reach, never added globally.
 
     Used for endpoints the user names on the command line: the registry of a
-    ``registry:`` target and the token service that registry points to.  Requests
-    stay HTTPS-only and below ``prefixes``; ``credentials`` lets the origin receive an
-    ``Authorization`` header.
+    ``registry:`` target and the token service that registry points to, or the
+    Dependency-Track server of ``upload dtrack``.  Requests stay HTTPS-only and below
+    ``prefixes``; ``credentials`` lets the origin receive an ``Authorization`` or
+    ``X-Api-Key`` header.
     """
 
     host: str
@@ -93,6 +110,23 @@ class ScopedOrigin:
 
     def matches(self, host: str, port: int | None) -> bool:
         return host == self.host and (port or 443) == (self.port or 443)
+
+    @classmethod
+    def for_server(cls, url: str, *, credentials: bool = False) -> ScopedOrigin:
+        """The origin of a server base URL the user gave (``https://host[:port][/base]``)."""
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError as exc:
+            raise NetworkError(f"invalid server URL: {exc}") from exc
+        if parts.scheme != "https" or not parts.hostname:
+            raise NetworkError("the server URL must start with https:// and name a host")
+        if parts.username is not None or parts.password is not None:
+            raise NetworkError("the server URL must not carry credentials")
+        if parts.query or parts.fragment:
+            raise NetworkError("the server URL must not have a query or fragment")
+        base = parts.path.rstrip("/") + "/"
+        return cls(parts.hostname, port, (base,), credentials=credentials)
 
 
 def _path_allowed(path: str, prefixes: Iterable[str]) -> bool:
@@ -164,7 +198,7 @@ def _check_secret_headers(
         bound = SECRET_HEADER_HOSTS.get(name.lower())
         if bound is None or host in bound:
             continue
-        if name.lower() == "authorization" and any(
+        if name.lower() in SCOPED_SECRET_HEADERS and any(
             o.credentials and o.matches(host, parts.port) for o in scoped
         ):
             continue
@@ -423,16 +457,26 @@ class HttpClient:
             self._touch_cache(key, cached[1])
             return Response(200, cached[0], from_cache=True)
         if not 200 <= resp.status_code < 300:
-            raise NetworkError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}")
+            raise NetworkError(
+                f"HTTP {resp.status_code} from {urlsplit(url).hostname}", status=resp.status_code
+            )
         if ttl is not None:
             self._write_cache(key, resp.content, resp.headers)
         return Response(resp.status_code, resp.content)
 
     def post_json(self, url: str, body: Any, *, headers: dict[str, str] | None = None) -> Response:
         """POST a JSON body (never cached)."""
-        resp = self.send("POST", url, json_body=body, headers=headers)
+        return self.send_json("POST", url, body, headers=headers)
+
+    def send_json(
+        self, method: str, url: str, body: Any, *, headers: dict[str, str] | None = None
+    ) -> Response:
+        """Send a JSON body with ``method`` (POST, PUT, ...); never cached."""
+        resp = self.send(method, url, json_body=body, headers=headers)
         if not 200 <= resp.status_code < 300:
-            raise NetworkError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}")
+            raise NetworkError(
+                f"HTTP {resp.status_code} from {urlsplit(url).hostname}", status=resp.status_code
+            )
         return Response(resp.status_code, resp.content)
 
     # -- generic json cache for derived data ----------------------------------

@@ -19,6 +19,8 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `dot` | `attack-graph.dot` | Graphviz attack / blast-radius graph |
 | `mermaid` | `attack-graph.mmd` | Mermaid attack / blast-radius graph |
 | `pdf` | `report.pdf` | Typst-rendered PDF (optional extra `startup-sbom[pdf]`) |
+| `defectdojo` | `findings.defectdojo.json` | DefectDojo *Generic Findings Import* ([DefectDojo](defectdojo.md)) |
+| `ocsf` | `findings.ocsf.jsonl` | OCSF 1.10.0 Vulnerability Finding events, one per line ([SIEM / OCSF](siem-ocsf.md)) |
 | `fixes` | `fixes/` (a directory) | Reviewable fix artifacts from the minimal fix plan: systemd drop-ins, an Ansible playbook or Dockerfile lines, and a README. Never applied; not available with `-o -`. See [Fix Artifacts](fix-artifacts.md) |
 
 With `--profile ntia|cisa|bsi-tr-03183|cra`, the SBOMs are also checked against that minimum-elements list and `conformance.json` plus `conformance.md` are written; see [Compliance profiles](compliance.md).
@@ -45,6 +47,10 @@ Anything the scan did not observe is left out (absence means "no assertion" in S
 **CSAF VEX** (`-f csaf-vex`) is a CSAF 2.0 document of category `csaf_vex` with exactly the statuses of the OpenVEX output (`fixed`, `known_affected`, `known_not_affected`, `under_investigation`). The product tree holds one full product name per package with a matched vulnerability, identified by its purl, with a stable product id `CSAFPID-<hash of the package id>`; vulnerabilities carry the CVE (other ids under `ids`), a description note, CVSS v3 scores where known, a justification flag and an impact statement for every not-affected product, and a remediation (`vendor_fix`, `none_available` or `no_fix_planned`) for every affected one, as the profile requires. The publisher is `startup-sbom` with category `other`. A scan with no matched vulnerabilities produces a schema-valid document that names the analysed system and says so in a note. Tests validate the output against the official OASIS CSAF 2.0 JSON schema (pinned with the FIRST CVSS schemas it references).
 
 Statuses that came from ingested VEX (`--vex`, vendor feeds; see [VEX ingest](vulnerabilities-and-threats.md#vex-ingest)) are carried into all three VEX outputs, with the statement's author and source in the impact or status note and its justification label where it gave one.
+
+**DefectDojo** and **OCSF** describe each open vulnerability match as one finding whose id is the threat id (`threat-<sha(vuln|pkg)>`), so a finding keeps its identity across scans of the same input. DefectDojo additionally gets one finding per attack chain and per supply-chain finding; SSVC, KEV, reachability, threat and chain ids travel as tags. OCSF events are validated in the test suite against the official OCSF 1.10.0 schema.
+
+With `--sign` (optional extra `startup-sbom[sign]`), every SBOM and VEX file (`cyclonedx`, `spdx`, `spdx3`, `openvex`, `cdx-vex`, `csaf-vex`) gets a keyless Sigstore bundle next to it, `<file>.sigstore.json`; see [Integration](integration.md#signing-and-attesting-sboms).
 
 **Markdown** renders on GitHub, in PR comments and in Actions job summaries; Mermaid attack graphs render natively on GitHub. Every string from the scanned system is neutralised against Markdown/HTML injection, table pipes and `@`-mentions.
 

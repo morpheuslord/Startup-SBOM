@@ -76,6 +76,20 @@ inputs:
     description: "Code-scanning category for the SARIF upload."
     required: false
     default: "startup-sbom"
+  # SBOM attestation (actions/attest). Needs `id-token: write`, `attestations: write`
+  # and, to push the attestation to the registry, `packages: write`.
+  attest:
+    description: "Attest the CycloneDX SBOM to the image `image`@`digest` and push the attestation to its registry (true/false). Needs cyclonedx in formats."
+    required: false
+    default: "false"
+  image:
+    description: "Image name the attestation is for, without tag or digest (e.g. ghcr.io/owner/app). Required when attest is true."
+    required: false
+    default: ""
+  digest:
+    description: "Image digest the attestation is for (sha256:<64 hex>). Required when attest is true."
+    required: false
+    default: ""
   nvd-api-key:
     description: "Optional NVD API key (only used when the nvd source is enabled via extra-args --sources)."
     required: false
@@ -116,6 +130,9 @@ outputs:
   sbom-file:
     description: "Path to sbom.cdx.json (empty if cyclonedx was not requested)."
     value: ${{ steps.scan.outputs.sbom-file }}
+  attestation-url:
+    description: "URL of the SBOM attestation (empty unless attest is true)."
+    value: ${{ steps.attest.outputs.attestation-url }}
   report-file:
     description: "Path to report.json (empty if json was not requested)."
     value: ${{ steps.scan.outputs.report-file }}
@@ -140,6 +157,28 @@ runs:
       with:
         version: "0.13.0"
         enable-cache: "false"
+
+    - name: Check attestation inputs
+      if: ${{ inputs.attest == 'true' }}
+      shell: bash
+      env:
+        SS_FORMATS: ${{ inputs.formats }}
+        SS_IMAGE: ${{ inputs.image }}
+        SS_DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$SS_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error title=startup-sbom::attest needs 'digest' as sha256:<64 hex>, got: $SS_DIGEST"
+          exit 2
+        fi
+        if ! [[ "$SS_IMAGE" =~ ^[a-z0-9][a-z0-9._:/-]*$ ]] || [[ "$SS_IMAGE" == *@* ]]; then
+          echo "::error title=startup-sbom::attest needs 'image' as a name without digest, got: $SS_IMAGE"
+          exit 2
+        fi
+        if ! [[ ",${SS_FORMATS//[[:space:]]/}," == *,cyclonedx,* ]]; then
+          echo "::error title=startup-sbom::attest needs cyclonedx in 'formats'"
+          exit 2
+        fi
 
     - name: Fetch the baseline report
       id: baseline
@@ -347,6 +386,18 @@ runs:
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}
         category: ${{ inputs.sarif-category }}
+
+    # The SBOM describes the image whether or not the fail-on gate trips, so it is
+    # attested before the exit code is applied.
+    - name: Attest the SBOM to the image
+      id: attest
+      if: ${{ !cancelled() && inputs.attest == 'true' && steps.scan.outputs.sbom-file != '' }}
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        sbom-path: ${{ steps.scan.outputs.sbom-file }}
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        push-to-registry: true
 
     - name: Apply the scanner exit code
       if: ${{ !cancelled() && steps.scan.outcome == 'success' }}

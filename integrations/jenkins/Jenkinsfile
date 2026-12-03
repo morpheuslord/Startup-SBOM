@@ -1,0 +1,54 @@
+// Startup-SBOM scan stage for a Jenkins declarative pipeline.
+//
+// Needs the Docker Pipeline plugin (docker agent) and the Warnings Next
+// Generation plugin (recordIssues + the sarif() parser). SSBOM_TARGET points at
+// an image archive an earlier stage produced, e.g. `docker save -o image.tar app`.
+//
+// Exit codes: 0 clean, 1 the --fail-on threshold was reached (the build is
+// marked UNSTABLE), anything else is an error (the build FAILS). Reports are
+// recorded and archived in every case.
+
+pipeline {
+    agent any
+
+    environment {
+        SSBOM_IMAGE   = 'ghcr.io/morpheuslord/startup-sbom:2.0.6'  // pin by digest in production
+        SSBOM_TARGET  = 'docker-archive:image.tar'
+        SSBOM_FAIL_ON = 'high'   // none | low | medium | high | critical | attend | act
+        SSBOM_OUTPUT  = 'startup-sbom-out'
+    }
+
+    stages {
+        stage('Startup-SBOM') {
+            agent {
+                docker {
+                    image "${SSBOM_IMAGE}"
+                    args '--entrypoint=""'   // the image's entrypoint is the CLI itself
+                    reuseNode true           // scan the workspace of the outer agent
+                }
+            }
+            steps {
+                script {
+                    int rc = sh(
+                        returnStatus: true,
+                        script: 'startup-sbom scan "$SSBOM_TARGET" -f sarif -f cyclonedx -f json --fail-on "$SSBOM_FAIL_ON" -o "$SSBOM_OUTPUT"'
+                    )
+                    if (rc == 1) {
+                        unstable("Startup-SBOM: findings reached --fail-on ${env.SSBOM_FAIL_ON}")
+                    } else if (rc != 0) {
+                        error("Startup-SBOM failed with exit code ${rc}")
+                    }
+                }
+            }
+            post {
+                always {
+                    recordIssues(
+                        enabledForFailure: true,
+                        tools: [sarif(id: 'startup-sbom', name: 'Startup-SBOM', pattern: "${SSBOM_OUTPUT}/results.sarif")]
+                    )
+                    archiveArtifacts(artifacts: "${SSBOM_OUTPUT}/**", allowEmptyArchive: true)
+                }
+            }
+        }
+    }
+}

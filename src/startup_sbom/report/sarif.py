@@ -18,7 +18,6 @@ from urllib.parse import quote
 from startup_sbom.models import (
     AcceptedRisk,
     AttackChain,
-    Package,
     Report,
     Severity,
     SSVCDecision,
@@ -28,12 +27,12 @@ from startup_sbom.models import (
     VulnStatus,
 )
 from startup_sbom.policy.view import PolicyView
+from startup_sbom.report.findings import finding_path
 from startup_sbom.report.markdown import md
 from startup_sbom.report.native import (
     PROJECT_URL,
     RenderOptions,
     canonical,
-    package_db_path,
     package_reachability,
     severity_score,
     short_hash,
@@ -95,21 +94,6 @@ def _fingerprint(*parts: str) -> dict[str, str]:
     return {"primaryLocationLineHash": f"{h[:32]}:1", "startupSbom/v1": h}
 
 
-def _package_path(report: Report, pkg: Package | None, threat: Threat | None) -> str:
-    if threat is not None and threat.binaries:
-        return threat.binaries[0]
-    if threat is not None and threat.services:
-        svc = report.service_by_id().get(threat.services[0])
-        if svc is not None and svc.executables:
-            return svc.executables[0]
-    if pkg is not None:
-        for svc in report.services:
-            if pkg.id in svc.packages and svc.executables:
-                return svc.executables[0]
-        return package_db_path(pkg)
-    return "/"
-
-
 def _vuln_rule(v: Vulnerability, score: float | None, sev: Severity) -> dict[str, Any]:
     tags = ["security", "vulnerability", sev.value]
     if v.kev is not None:
@@ -166,7 +150,7 @@ def _chain_result(report: Report, chain: AttackChain) -> dict[str, Any]:
         path = None
         t = threats.get(step.threat or "")
         if t is not None:
-            path = _package_path(report, pkgs.get(t.package), t)
+            path = finding_path(report, pkgs.get(t.package), t)
         elif step.service and step.service in svcs and svcs[step.service].executables:
             path = svcs[step.service].executables[0]
         first_path = first_path or path
@@ -208,7 +192,7 @@ def _chain_result(report: Report, chain: AttackChain) -> dict[str, Any]:
 
 def _finding_result(report: Report, f: SupplyChainFinding) -> dict[str, Any]:
     pkg = report.package_by_id().get(f.subject)
-    path = f.subject if f.subject.startswith("/") else _package_path(report, pkg, None)
+    path = f.subject if f.subject.startswith("/") else finding_path(report, pkg, None)
     text = f"{f.title}" + (f": {f.detail}" if f.detail else "")
     return {
         "ruleId": f"SSBOM-SC-{_RULE_ID.sub('-', f.kind) or 'finding'}",
@@ -275,7 +259,7 @@ def build_sarif(report: Report, options: RenderOptions) -> dict[str, Any]:
                 rules[v.id]["properties"]["security-severity"] = f"{cur:.1f}"
         pkg = pkgs.get(v.package)
         for t in threats:
-            path = _package_path(r, pkg, t)
+            path = finding_path(r, pkg, t)
             reach = t.reachability if t else vuln_reachability(r, v, pkg_reach=pkg_reach)
             decision = t.ssvc.decision if t and t.ssvc else None
             level = level_for(sev, score, decision)

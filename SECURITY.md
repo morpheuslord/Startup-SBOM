@@ -105,6 +105,20 @@ The scanned target (directory, archive, image or container) is **untrusted input
    registry host or under the registry's parent domain (`auth.docker.io` for
    `registry-1.docker.io`); they are dropped on any redirect to another host and never
    logged. Plain-HTTP registries are not supported.
+   Two more opt-in commands reach further, and only when you ask for them:
+   - `startup-sbom upload dtrack --url URL` sends the SBOM (and VEX) you point it at to
+     that one Dependency-Track server. The URL must be `https://` (any port), TLS is
+     verified, and the origin (and the URL's base path) is allowed for that command's
+     client only, like a registry, never for a scan. The API key is read from
+     `DTRACK_API_KEY` and sent only in the `X-Api-Key` header to that origin; it is
+     dropped on any redirect to another host.
+   - `scan --sign` (optional `sign` extra) signs the SBOM/VEX files keyless through
+     sigstore-python, which contacts Sigstore's public-good instance:
+     `tuf-repo-cdn.sigstore.dev`, `fulcio.sigstore.dev`, `rekor.sigstore.dev`,
+     `timestamp.sigstore.dev` and, for the interactive sign-in only,
+     `oauth2.sigstore.dev`. It sends the files' SHA-256 digests and your OIDC identity
+     token; the signing certificate and log entry, which record that identity, are
+     public. The bundle is written next to each file as `<file>.sigstore.json`.
 7. **Offline mode.** With `--offline` no socket is opened at all (a `registry:` target is
    refused); data comes only from
    the local cache (populate it with `startup-sbom db update`, inspect it with
