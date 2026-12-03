@@ -113,6 +113,11 @@ The scanned target (directory, archive, image or container) is **untrusted input
     container environment values or the report itself. The analyst has no tools, its
     output is display-only and never written into the report, and `--ai-budget` (default
     USD 0.10) caps its spend.
+12. **Enrich input.** The SBOM given to `enrich --sbom` (or `scan --sbom`) is a host
+    file you name and is treated as untrusted: only a regular file of at most 256 MiB is
+    read, it is parsed as JSON only (no XML), nothing it references (URLs, BOM-Links,
+    external references) is fetched, and malformed purls, serial numbers and hashes are
+    dropped before parsing. It adds no network host, subprocess or write location.
 
 ### What it does not protect against
 

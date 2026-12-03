@@ -15,6 +15,7 @@ import re
 import uuid
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
+from typing import Protocol
 from urllib.parse import quote
 
 from cyclonedx.contrib.license.factories import LicenseFactory
@@ -130,6 +131,26 @@ _licenses = LicenseFactory()
 
 #: BSI TR-03183 property namespace (github.com/BSI-Bund/tr-03183-cyclonedx-property-taxonomy).
 BSI = "bsi:component"
+
+
+class BomOverlay(Protocol):
+    """Rewrites the finished SBOM, e.g. to merge it into a user-supplied one (enrich mode).
+
+    ``ref_for`` maps a bom-ref of the plain SBOM to its bom-ref in the rewritten one,
+    so documents that point into the SBOM (CycloneDX VEX) stay consistent.
+    """
+
+    def serial(self, report: Report) -> uuid.UUID:
+        """Serial number of the rewritten SBOM."""
+        ...
+
+    def ref_for(self, report: Report, ref: str) -> str:
+        """bom-ref that ``ref`` of the plain SBOM has in the rewritten one."""
+        ...
+
+    def apply(self, bom: Bom, report: Report) -> Bom:
+        """Return the rewritten SBOM."""
+        ...
 
 
 def prop(name: str, value: object) -> Property:
@@ -856,7 +877,7 @@ def build_bom(report: Report, options: RenderOptions) -> Bom:
             comment="CycloneDX VEX with reachability-based analysis",
         )
     )
-    return bom
+    return options.overlay.apply(bom, report) if options.overlay is not None else bom
 
 
 def serialize(bom: Bom, spec: str) -> str:
@@ -870,6 +891,8 @@ def render_cyclonedx(report: Report, options: RenderOptions) -> str:
     return serialize(build_bom(report, options), options.cdx_spec)
 
 
-def sbom_serial(report: Report) -> uuid.UUID:
+def sbom_serial(report: Report, options: RenderOptions | None = None) -> uuid.UUID:
     """Serial number of the SBOM (deterministic from the scan id)."""
+    if options is not None and options.overlay is not None:
+        return options.overlay.serial(report)
     return scan_uuid(report)

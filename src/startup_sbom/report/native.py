@@ -14,6 +14,7 @@ import posixpath
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from startup_sbom.errors import OutputError
 from startup_sbom.models import (
@@ -28,6 +29,9 @@ from startup_sbom.models import (
     Threat,
     Vulnerability,
 )
+
+if TYPE_CHECKING:
+    from startup_sbom.report.cyclonedx import BomOverlay
 
 SCHEMA_ID = "https://github.com/morpheuslord/Startup-SBOM/schema/report-2.0.json"
 PROJECT_URL = "https://github.com/morpheuslord/Startup-SBOM"
@@ -58,6 +62,7 @@ class RenderOptions:
     vex_not_affected_unreachable: bool = False  # opt-in: installed-only => not_affected
     trivy_compat: bool = True  # add aquasecurity:trivy:Src* component properties
     sarif_min_severity: Severity = Severity.UNKNOWN  # UNKNOWN keeps every result
+    overlay: BomOverlay | None = None  # enrich mode: merge the SBOM into a user-supplied one
 
     def __post_init__(self) -> None:
         if self.cdx_spec not in CDX_SPECS:
