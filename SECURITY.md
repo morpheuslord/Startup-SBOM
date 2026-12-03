@@ -12,6 +12,11 @@ report a vulnerability, and the security model the tool guarantees.
 | 2.x (`startup-sbom` on PyPI, `ghcr.io/morpheuslord/startup-sbom`) | Yes. Fixes ship in the latest 2.x release |
 | 1.x / `release-1` (`main.py`, `sbom_manager/`) | **No.** Known critical issues (host filesystem modification, arbitrary directory deletion, execution of target binaries as root). Do not run it; upgrade to 2.x |
 
+Within 2.x, the previous minor release keeps getting security fixes for 90 days after
+the next minor ships. The [support and stability policy](Docs/support.md) has the details:
+what counts as a breaking change, how deprecations work and how the report schema is
+versioned.
+
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for security problems.

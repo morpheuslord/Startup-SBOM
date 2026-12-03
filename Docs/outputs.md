@@ -55,6 +55,39 @@ The human-readable reports carry two items that come from the threat model and t
 
 Libraries confirmed by the chroot-mode loader probe appear in `binaries[].libraries` with `via: "loader"`. As before, `startup-sbom schema` prints the exact JSON Schema.
 
+## Stable identifiers
+
+The ids in the native report are derived from content, not from scan order or time, so two scans of the same input give the same ids. That makes them safe keys for diffing two reports, suppressing a finding, or linking a finding to a ticket. Hashed ids (`<hash>` below) are the first 12 hex digits of a SHA-256 over the fields listed after the table.
+
+| Object | Field | Format | Built from | Code |
+|---|---|---|---|---|
+| Package | `packages[].id` | the package's purl, e.g. `pkg:deb/debian/openssl@3.0.15-1~deb12u1?arch=amd64&distro=debian-12` | name, version, arch and distro (`purls.package_purl`). A language package found at several locations gets a `file_path` qualifier (or `<purl>#<location>` if the purl cannot be rebuilt) | `pkgdb/*`, `langpkgs/__init__.py` `assign_ids` |
+| Service | `services[].id` | `<init>:<name>`, e.g. `systemd:ssh.service`, `sysv:ssh`, `openrc:sshd`, `runit:<service>`, `s6:<service>`, `supervisord:<program>`, `inittab:<id>` (BusyBox: `inittab:<action>@<id>`, or `<action>-<n>` without an id), `udev:<program path>`, `cron:<file>` or `cron:<file>:<line>`, `systemd:dbus:<bus name>`, `container:entrypoint` | init system and unit or job name | `initsys/*` |
+| Vulnerability | `vulnerabilities[].id` | the advisory's canonical id: the CVE when one is known, otherwise the source's id (OSV, distro or Arch advisory); other ids are in `aliases` | advisory data | `vulns/*` |
+| Threat | `threats[].id` | `threat-<hash>` | one vulnerability in one package | `threat/reverse.py` `_threat_id` |
+| Attack step | `attack_chains[].steps[].id` | `step:<hash>` | the exploit step itself: rule, both states, and the threat id (else the service id, else nothing). The same step has the same id in every chain that uses it | `threat/chains.py` `step_id` |
+| Attack chain | `attack_chains[].id` | `chain-<hash>` | the entry state and the exact path, step by step in order | `threat/chains.py` `_chain_id` |
+| Supply-chain finding | `supply_chain.findings[].id` | `SC-<HASH>` (upper case) | finding kind (e.g. `third_party_repo`, `modified_file`) and its subject (package id, file path or `system`) | `supplychain/provenance.py` `finding_id` |
+| Evidence | `evidence[].id` | `ev:<hash>` | the cited fact and where it came from | `explain/provenance.py` `evidence_id` |
+| Derivation | `derivations[].id` | `dv:<hash>` | one rule firing; premise order does not matter | `explain/provenance.py` `derivation_id` |
+
+The hashed fields, exactly as the code joins them (`\x1f` is the unit separator `U+001F`, `\0` a NUL byte):
+
+```text
+threat-  sha256("<vulnerability id>|<package id>")
+step:    sha256("<rule>\x1f<from_state>\x1f<to_state>\x1f<threat id, else service id, else empty>")
+chain-   sha256("<entry>|" + ";".join("<rule>:<from_state>><to_state>:<subject>" for each step))
+SC-      upper(sha256("<kind>\0<subject>"))
+ev:      sha256("<kind>\x1f<source>\x1f<locator or empty>\x1f<statement>")
+dv:      sha256("\x1f".join([conclusion, rule, *sorted(set(premises))]))
+```
+
+Things to know when you key on these ids:
+
+* `metadata.scan_id` is a random UUID per run and is **not** stable; use it only to tell runs apart.
+* An id changes when its inputs change. A package upgrade changes the purl and therefore the threat ids for that package; a vulnerability whose canonical id changes (for example when a CVE is assigned to an advisory that had none) gets a new threat id; a chain that gains or loses a step is a different chain.
+* The formats above are part of the public interface described in the [support policy](support.md): a change to how any of them is built is a breaking change.
+
 ## PDF
 
 The PDF renderer (`report/pdf/`, optional extra `startup-sbom[pdf]`) converts the report into a sanitised JSON view model and lays it out with bundled Typst templates that never interpret data as markup. Compilation uses the `typst` Python package, falling back to the official Typst CLI; neither backend downloads anything, and the template directory is the compile root so Typst `read()` cannot reach scan output or host files.
