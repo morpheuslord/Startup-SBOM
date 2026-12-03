@@ -15,9 +15,11 @@ from typer.exceptions import TyperException
 
 from startup_sbom import __version__
 from startup_sbom.context import ScanOptions
-from startup_sbom.errors import StartupSBOMError, TargetError
+from startup_sbom.errors import InputError, StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
-from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+from startup_sbom.models import Report
+from startup_sbom.policy.cli import ExceptionsOpt, PolicyOpt, PolicyRun
+from startup_sbom.policy.gate import FailOn, Gate
 
 if TYPE_CHECKING:
     from startup_sbom.enrich import Enrichment
@@ -62,16 +64,6 @@ class Format(StrEnum):
     mermaid = "mermaid"
     pdf = "pdf"
     fixes = "fixes"
-
-
-class FailOn(StrEnum):
-    none = "none"
-    low = "low"
-    medium = "medium"
-    high = "high"
-    critical = "critical"
-    attend = "attend"
-    act = "act"
 
 
 class Mode(StrEnum):
@@ -285,6 +277,8 @@ def scan(
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
+    policy: PolicyOpt = None,
+    exceptions: ExceptionsOpt = None,
     sbom: Annotated[
         Path | None,
         typer.Option(
@@ -378,6 +372,7 @@ def scan(
             f"format(s) not available in this installation: {', '.join(missing)}"
         )
     err = Console(stderr=True)
+    policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before the scan
     if quiet or live is False:
         display = "none"
     elif live:
@@ -416,6 +411,7 @@ def scan(
         summary = enrichment.attach(report)
         if not quiet:
             err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
+    policy_run.apply(report)
     render_opts = RenderOptions(
         cdx_spec=cdx_spec.value,
         vex_not_affected_unreachable=vex_unreachable_not_affected,
@@ -456,6 +452,7 @@ def scan(
             for line in lines:
                 err.print(line, markup=False, highlight=False)
 
+    policy_run.announce(report)
     if policy_violated(report, fail_on) or conformance_failed:
         raise typer.Exit(EXIT_POLICY)
 
@@ -467,7 +464,6 @@ def _load_enrichment(ctx: typer.Context, sbom: Path | None) -> Enrichment | None
             raise typer.BadParameter("enrich needs the SBOM to enrich", param_hint="--sbom")
         return None
     from startup_sbom.enrich import Enrichment
-    from startup_sbom.errors import InputError
 
     try:
         return Enrichment.load(sbom)
@@ -607,18 +603,8 @@ def _print_analyst_notes(notes: list[tuple[str, str]], console: Console) -> None
 
 
 def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
-    """Whether ``report`` reaches the ``--fail-on`` threshold."""
-    level = FailOn(fail_on)
-    if level is FailOn.none:
-        return False
-    if level in (FailOn.attend, FailOn.act):
-        wanted = {SSVCDecision.ACT}
-        if level is FailOn.attend:
-            wanted.add(SSVCDecision.ATTEND)
-        return any(t.ssvc is not None and t.ssvc.decision in wanted for t in report.threats)
-    threshold = Severity(level.value).rank
-    active = (VulnStatus.AFFECTED, VulnStatus.NO_FIX_AVAILABLE, VulnStatus.UNDER_INVESTIGATION)
-    return any(v.severity.rank >= threshold for v in report.vulnerabilities if v.status in active)
+    """Whether ``report`` fails the CI gate: ``--fail-on`` (minus accepted risk) or the policy."""
+    return Gate(fail_on).violated(report)
 
 
 @db_app.command("update")
@@ -707,6 +693,15 @@ def tui(
     run_tui(report_path=report, target=target)
 
 
+def _mount_core_apps() -> None:
+    """Attach the policy and diff commands (their modules hold the logic)."""
+    from startup_sbom.diff.command import diff_cmd
+    from startup_sbom.policy.cli import app as policy_app
+
+    app.add_typer(policy_app, name="policy")
+    app.command("diff")(diff_cmd)
+
+
 def _mount_optional_apps() -> None:
     """Attach subsystem CLIs that may still be absent in partial installs."""
     try:
@@ -723,19 +718,21 @@ def _mount_optional_apps() -> None:
         app.add_typer(ai_app, name="ai", help="AI analysis, MCP and agent servers.")
 
 
+_mount_core_apps()
 _mount_optional_apps()
 
 
 def main() -> None:
     """Console-script entry point with stable exit codes."""
     try:
-        app(standalone_mode=False)
+        # Without standalone mode click *returns* the code of a raised typer.Exit.
+        code = app(standalone_mode=False)
     except typer.Exit as exc:
         sys.exit(exc.exit_code)
     except (typer.Abort, KeyboardInterrupt):
         Console(stderr=True).print("aborted", markup=False)
         sys.exit(130)
-    except TargetError as exc:
+    except TargetError as exc:  # InputError included: both are usage errors
         Console(stderr=True).print(f"error: {exc}", markup=False, highlight=False)
         sys.exit(EXIT_USAGE)
     except StartupSBOMError as exc:
@@ -757,4 +754,4 @@ def main() -> None:
             highlight=False,
         )
         sys.exit(EXIT_INTERNAL)
-    sys.exit(EXIT_OK)
+    sys.exit(code if isinstance(code, int) else EXIT_OK)

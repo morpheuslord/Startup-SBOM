@@ -1,0 +1,12 @@
+# Sample risk-acceptance file: `--exceptions .startup-sbom-exceptions.yaml`.
+# Accepted findings stay in every report (under "accepted risk") and are only left out
+# of --fail-on and the policy. They are never written as not_affected in VEX.
+# An expired or invalid exception fails the run with exit 1.
+version: 1
+exceptions:
+  - match: { vuln: CVE-2024-6387, purl: "pkg:deb/debian/openssh-server" }
+    reason: "Port 22 not exposed; compensating control: bastion only"
+    owner: platform-team
+    ticket: SEC-1234
+    approved_by: ciso-delegate
+    expires: 2027-03-31

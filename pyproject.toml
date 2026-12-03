@@ -45,6 +45,7 @@ dependencies = [
   "protego>=0.5",
   "platformdirs>=4.4",
   "cvss>=3.6",
+  "pyyaml>=6.0.2",
   "backports.zstd>=1.0; python_version < '3.14'",
 ]
 
@@ -138,7 +139,7 @@ files = ["src", "bench"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["cvss.*", "backports.*", "compression.*", "license_expression.*", "protego.*", "typst.*", "fasta2a.*"]
+module = ["cvss.*", "backports.*", "compression.*", "license_expression.*", "protego.*", "typst.*", "fasta2a.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

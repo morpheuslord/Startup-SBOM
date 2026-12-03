@@ -79,6 +79,9 @@ The human-readable reports carry two items that come from the threat model and t
 | `vulnerabilities[].vex[]` | `VexClaim` objects: every VEX statement that matched the finding — `origin` (`user` or `vendor`), `author`, `source` (feed URL, or `file name (sha256:…)`), `status`, `justification`, `statement`, `action`, `product`, `timestamp`, `applied`, `note` |
 | `vulnerabilities[].status_before_vex` | the matcher's status when a VEX statement changed it, else `null` |
 | `metadata.coverage.vex_sources` | VEX documents and vendor feeds consulted (`user:<format>:<file>`, `vendor:redhat`, `vendor:suse`) |
+| `policy` | Result of `--policy` / `--exceptions` (`null` when neither was given): `verdict`, `reasons`, `rules[]` (`id`, `action`, `matched` and `accepted` finding ids), `accepted[]` (finding id, kind, vulnerability, package and the full exception), `expired[]`, `unused[]`, `evaluated_on`, and the path and SHA-256 of each file. See [Policy and exceptions](policy.md) |
+
+Policies, exceptions and [diff](diff.md) key findings on the [stable identifiers](#stable-identifiers) below (`threat-…`, `chain-…`, `SC-…`).
 
 The human reports show such a status as, for example, `not_affected (vendor VEX: Red Hat Product Security)`, or `affected (vendor VEX: … says not_affected; refused, CVE is in KEV)`.
 
@@ -107,7 +110,7 @@ The ids in the native report are derived from content, not from scan order or ti
 | Package | `packages[].id` | the package's purl, e.g. `pkg:deb/debian/openssl@3.0.15-1~deb12u1?arch=amd64&distro=debian-12` | name, version, arch and distro (`purls.package_purl`). A language package found at several locations gets a `file_path` qualifier (or `<purl>#<location>` if the purl cannot be rebuilt) | `pkgdb/*`, `langpkgs/__init__.py` `assign_ids` |
 | Service | `services[].id` | `<init>:<name>`, e.g. `systemd:ssh.service`, `sysv:ssh`, `openrc:sshd`, `runit:<service>`, `s6:<service>`, `supervisord:<program>`, `inittab:<id>` (BusyBox: `inittab:<action>@<id>`, or `<action>-<n>` without an id), `udev:<program path>`, `cron:<file>` or `cron:<file>:<line>`, `systemd:dbus:<bus name>`, `container:entrypoint` | init system and unit or job name | `initsys/*` |
 | Vulnerability | `vulnerabilities[].id` | the advisory's canonical id: the CVE when one is known, otherwise the source's id (OSV, distro or Arch advisory); other ids are in `aliases` | advisory data | `vulns/*` |
-| Threat | `threats[].id` | `threat-<hash>` | one vulnerability in one package | `threat/reverse.py` `_threat_id` |
+| Threat | `threats[].id` | `threat-<hash>` | one vulnerability in one package | `threat/reverse.py` `threat_id_for` |
 | Attack step | `attack_chains[].steps[].id` | `step:<hash>` | the exploit step itself: rule, both states, and the threat id (else the service id, else nothing). The same step has the same id in every chain that uses it | `threat/chains.py` `step_id` |
 | Attack chain | `attack_chains[].id` | `chain-<hash>` | the entry state and the exact path, step by step in order | `threat/chains.py` `_chain_id` |
 | Supply-chain finding | `supply_chain.findings[].id` | `SC-<HASH>` (upper case) | finding kind (e.g. `third_party_repo`, `modified_file`) and its subject (package id, file path or `system`) | `supplychain/provenance.py` `finding_id` |
@@ -152,7 +155,7 @@ Exit codes are stable and designed for CI:
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | The `--fail-on` threshold was reached |
+| `1` | The `--fail-on` threshold was reached, a `fail` policy rule matched, or a risk exception is expired or invalid ([Policy](policy.md)); for `diff`, `--fail-on-new` was reached |
 | `2` | Usage or target error |
 | `3` | Internal error (re-run with `--debug` for the traceback) |
 
@@ -160,5 +163,7 @@ Exit codes are stable and designed for CI:
 
 * **Severity** — `low`, `medium`, `high`, `critical`: exit 1 when any *active* vulnerability (status `affected`, `no_fix_available` or `under_investigation` — fixed and not-affected ones never trigger) reaches the level.
 * **SSVC decision** — `attend` or `act`: exit 1 when any threat's SSVC decision is Act (or Attend, for `--fail-on attend`). This gates on *contextual* urgency rather than raw severity: a critical CVE in an unreachable package will not fail the build, while a medium one in a network-exposed root service may.
+
+Findings covered by a valid risk exception (`--exceptions`) are left out of the gate but stay in every report.
 
 Reports are always written before the policy gate is applied, so CI artefacts (and the SARIF upload in the [GitHub Action](integration.md)) survive a failing gate.
