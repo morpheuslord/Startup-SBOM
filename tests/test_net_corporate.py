@@ -26,6 +26,10 @@ from startup_sbom.net import (
 pytest.importorskip("cryptography")
 from tlsproxy import InspectingProxy, InspectionCA
 
+#: A ttl every cached copy is older than. ttl=0 is not enough: on a coarse clock
+#: (Windows) a copy fetched a moment ago has age 0, which is not older than 0.
+EXPIRED = -1.0
+
 OSV_URL = "https://api.osv.dev/v1/vulns/GHSA-test"
 PROXY_VARS = (
     "HTTPS_PROXY",
@@ -299,7 +303,7 @@ def test_download_streams_into_cache_and_revalidates(tmp_path: Path) -> None:
         assert http.download(ZIP_URL, ttl=3600) == (path, False)
         assert len(server.calls) == 1
         # expired: conditional request, 304 keeps the file
-        assert http.download(ZIP_URL, ttl=0) == (path, False)
+        assert http.download(ZIP_URL, ttl=EXPIRED) == (path, False)
         assert server.calls[-1]["if-none-match"] == '"v1"'
         # changed upstream
         server.body, server.etag = b"PK-new", '"v2"'
@@ -314,7 +318,7 @@ def test_download_offline(tmp_path: Path) -> None:
     with _client(tmp_path, transport=httpx.MockTransport(server)) as http:
         http.download(ZIP_URL, ttl=0)
     offline = HttpClient(offline=True, cache_dir=tmp_path / "cache")
-    path, stale = offline.download(ZIP_URL, ttl=0)
+    path, stale = offline.download(ZIP_URL, ttl=EXPIRED)
     assert path.read_bytes() == b"PK-bulk"
     assert stale
     with pytest.raises(NetworkError, match="offline"):
@@ -332,7 +336,7 @@ def test_download_errors(tmp_path: Path, status: int) -> None:
         server.status = 200
         good, _ = http.download(ZIP_URL, ttl=0)
         server.status = status
-        assert http.download(ZIP_URL, ttl=0) == (good, True)
+        assert http.download(ZIP_URL, ttl=EXPIRED) == (good, True)
         assert good.read_bytes() == b"PK-bulk"  # the failed attempt left it intact
 
 
