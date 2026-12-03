@@ -1,6 +1,8 @@
 """Hardened HTTP access for remote data sources.
 
 * HTTPS only, to an explicit host allow-list; TLS verification is never disabled.
+* Proxies come from ``HTTPS_PROXY`` / ``ALL_PROXY`` / ``NO_PROXY``; extra trust anchors
+  from ``--ca-bundle`` / ``STARTUP_SBOM_CA_BUNDLE`` or the OS store (``--system-trust``).
 * Explicit timeouts, bounded retries with exponential backoff on 429/5xx.
 * Optional on-disk cache with TTL and ETag / Last-Modified revalidation.
 * A hard offline mode: no socket is ever opened, only fresh-or-stale cache is served.
@@ -13,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import ssl
 import tempfile
 import threading
 import time
@@ -31,34 +34,108 @@ from startup_sbom.log import ops
 
 log = logging.getLogger(__name__)
 
-ALLOWED_HOSTS = frozenset(
-    {
+
+@dataclass(frozen=True, slots=True)
+class AllowedEndpoint:
+    """One allow-listed destination, described for the firewall team.
+
+    ``paths`` empty means any path on the host; otherwise only those paths (a prefix
+    ending in ``/`` covers everything below it).
+    """
+
+    host: str
+    purpose: str
+    enabled_by: str
+    paths: tuple[str, ...] = ()
+
+
+#: The single source of truth for outbound HTTPS.  ``startup-sbom net hosts`` prints it
+#: and the host list in SECURITY.md is generated from it.
+ENDPOINTS: tuple[AllowedEndpoint, ...] = (
+    AllowedEndpoint(
         "api.osv.dev",
+        "OSV vulnerability queries and records",
+        "scan (default --sources osv)",
+    ),
+    AllowedEndpoint(
         "osv-vulnerabilities.storage.googleapis.com",
-        "api.first.org",
-        "epss.empiricalsecurity.com",
+        "OSV bulk exports for the offline mirror",
+        "db update --osv",
+    ),
+    AllowedEndpoint(
         "www.cisa.gov",
-        "security.archlinux.org",
-        "services.nvd.nist.gov",
+        "CISA Known Exploited Vulnerabilities catalog",
+        "scan (default; off with --no-kev), db update",
+    ),
+    AllowedEndpoint(
+        "epss.empiricalsecurity.com",
+        "EPSS daily score file",
+        "scan (default; off with --no-epss), db update",
+    ),
+    AllowedEndpoint(
+        "api.first.org",
+        "EPSS API fallback when the daily file is unavailable",
+        "scan (default; off with --no-epss)",
+    ),
+    AllowedEndpoint(
         "endoflife.date",
-        # structured intel feeds (startup_sbom.intel)
-        "cveawg.mitre.org",
-        "ubuntu.com",
-        "access.redhat.com",
-        "api.github.com",
-    }
+        "Distribution end-of-life dates",
+        "scan (default; off with --no-eol), db update --eol",
+    ),
+    AllowedEndpoint(
+        "security.archlinux.org",
+        "Arch Linux security tracker (Arch targets only)",
+        "scan (default --sources arch), db update --arch",
+    ),
+    AllowedEndpoint(
+        "services.nvd.nist.gov",
+        "NVD CVE API (CPE matching and intel)",
+        "scan --sources nvd, --prefetch-intel, intel",
+    ),
+    AllowedEndpoint("cveawg.mitre.org", "CVE records (CVE Services)", "--prefetch-intel, intel"),
+    AllowedEndpoint("ubuntu.com", "Ubuntu CVE records", "--prefetch-intel, intel"),
+    AllowedEndpoint("access.redhat.com", "Red Hat CVE records", "--prefetch-intel, intel"),
+    AllowedEndpoint("api.github.com", "GitHub security advisories", "--prefetch-intel, intel"),
+    AllowedEndpoint(
+        "raw.githubusercontent.com",
+        "Metasploit module index",
+        "--prefetch-intel, intel",
+        ("/rapid7/metasploit-framework/master/db/modules_metadata_base.json",),
+    ),
+    AllowedEndpoint(
+        "raw.githubusercontent.com",
+        "Nuclei template CVE index",
+        "--prefetch-intel, intel",
+        ("/projectdiscovery/nuclei-templates/main/cves.json",),
+    ),
+    AllowedEndpoint(
+        "raw.githubusercontent.com",
+        "PoC-in-GitHub records",
+        "--prefetch-intel, intel",
+        ("/nomi-sec/PoC-in-GitHub/master/",),
+    ),
+    AllowedEndpoint(
+        "gitlab.com",
+        "Exploit-DB index",
+        "--prefetch-intel, intel",
+        ("/exploit-database/exploitdb/-/raw/main/files_exploits.csv",),
+    ),
 )
+
+ALLOWED_HOSTS = frozenset(e.host for e in ENDPOINTS if not e.paths)
+
+
+def _path_prefixes() -> dict[str, tuple[str, ...]]:
+    out: dict[str, tuple[str, ...]] = {}
+    for e in ENDPOINTS:
+        if e.paths and e.host not in ALLOWED_HOSTS:
+            out[e.host] = out.get(e.host, ()) + e.paths
+    return out
+
 
 # General-purpose hosts are allowed only below fixed path prefixes, so the allow-list
 # keeps meaning something (anyone can publish under raw.githubusercontent.com).
-ALLOWED_PATH_PREFIXES: Mapping[str, tuple[str, ...]] = {
-    "raw.githubusercontent.com": (
-        "/rapid7/metasploit-framework/master/db/modules_metadata_base.json",
-        "/projectdiscovery/nuclei-templates/main/cves.json",
-        "/nomi-sec/PoC-in-GitHub/master/",
-    ),
-    "gitlab.com": ("/exploit-database/exploitdb/-/raw/main/files_exploits.csv",),
-}
+ALLOWED_PATH_PREFIXES: Mapping[str, tuple[str, ...]] = _path_prefixes()
 
 # Secret-bearing headers and the only hosts they may ever be sent to.
 SECRET_HEADER_HOSTS: Mapping[str, frozenset[str]] = {
@@ -109,10 +186,66 @@ def _check_secret_headers(host: str | None, headers: Mapping[str, str] | None) -
 
 
 MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024 * 1024  # streamed bulk files (OSV exports)
+CA_BUNDLE_ENV = "STARTUP_SBOM_CA_BUNDLE"
+SYSTEM_TRUST_ENV = "STARTUP_SBOM_SYSTEM_TRUST"
+_TRUE = frozenset({"1", "true", "yes", "on"})
 
 
 def default_cache_dir() -> Path:
     return Path(platformdirs.user_cache_dir("startup-sbom", appauthor=False))
+
+
+@dataclass(frozen=True, slots=True)
+class TlsTrust:
+    """Which CA certificates verify servers.  Verification itself can never be turned off.
+
+    * neither set: certifi's bundle (or ``SSL_CERT_FILE`` / ``SSL_CERT_DIR``, which httpx
+      honours);
+    * ``ca_bundle``: exactly the CAs in that PEM file, like ``REQUESTS_CA_BUNDLE``;
+    * ``system``: the operating system's trust store through ``truststore``, where
+      corporate inspection CAs are usually installed; ``ca_bundle`` is added on top.
+    """
+
+    ca_bundle: Path | None = None
+    system: bool = False
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> TlsTrust:
+        source = os.environ if env is None else env
+        bundle = source.get(CA_BUNDLE_ENV, "").strip()
+        system = source.get(SYSTEM_TRUST_ENV, "").strip().lower() in _TRUE
+        return cls(Path(bundle) if bundle else None, system)
+
+    def override(self, *, ca_bundle: Path | None = None, system: bool = False) -> TlsTrust:
+        """Command-line flags on top of the environment."""
+        return TlsTrust(ca_bundle or self.ca_bundle, system or self.system)
+
+    def ssl_context(self) -> ssl.SSLContext | bool:
+        """The ``verify`` argument for httpx; raises :class:`NetworkError` on bad input."""
+        if self.ca_bundle is None and not self.system:
+            return True
+        if self.ca_bundle is not None and not self.ca_bundle.is_file():
+            raise NetworkError(f"CA bundle {self.ca_bundle} is not a readable file")
+        try:
+            if self.system:
+                try:
+                    import truststore
+                except ImportError as exc:
+                    raise NetworkError(
+                        "--system-trust needs the optional extra: "
+                        "pip install 'startup-sbom[system-trust]'"
+                    ) from exc
+                ctx: ssl.SSLContext = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                if self.ca_bundle is not None:
+                    ctx.load_verify_locations(cafile=str(self.ca_bundle))
+            else:
+                ctx = ssl.create_default_context(cafile=str(self.ca_bundle))
+        except (ssl.SSLError, OSError) as exc:
+            raise NetworkError(f"cannot load CA bundle {self.ca_bundle}: {exc}") from exc
+        if ctx.verify_mode != ssl.CERT_REQUIRED or not ctx.check_hostname:  # pragma: no cover
+            raise NetworkError("refusing a TLS context without certificate verification")
+        return ctx
 
 
 @dataclass(slots=True)
@@ -137,8 +270,10 @@ class HttpClient:
         timeout: float = 30.0,
         retries: int = 3,
         transport: httpx.BaseTransport | None = None,
+        trust: TlsTrust | None = None,
     ) -> None:
         self.offline = offline
+        self.trust = trust if trust is not None else TlsTrust.from_env()
         self.cache_dir = cache_dir if cache_dir is not None else default_cache_dir()
         self.retries = retries
         self._client: httpx.Client | None = None
@@ -154,7 +289,7 @@ class HttpClient:
                 self._client = httpx.Client(
                     timeout=self._timeout,
                     follow_redirects=False,
-                    verify=True,
+                    verify=self.trust.ssl_context(),
                     headers={"User-Agent": f"startup-sbom/{__version__}"},
                     transport=self._transport,
                 )
@@ -182,24 +317,37 @@ class HttpClient:
         base = self.cache_dir / "http" / digest[:2]
         return base / digest, base / (digest + ".meta.json")
 
-    def _read_cache(self, key: str) -> tuple[bytes, dict[str, Any]] | None:
-        body_path, meta_path = self._cache_paths(key)
+    def cache_meta(self, key: str) -> dict[str, Any] | None:
+        """Metadata (``source``, ``fetched``, validators) of a cache entry, if present."""
+        _, meta_path = self._cache_paths(key)
         try:
             meta = json.loads(meta_path.read_text("utf-8"))
-            return body_path.read_bytes(), meta
         except (OSError, ValueError):
             return None
+        return meta if isinstance(meta, dict) else None
 
-    def _write_cache(self, key: str, body: bytes, headers: Mapping[str, str]) -> None:
+    def _read_cache(self, key: str) -> tuple[bytes, dict[str, Any]] | None:
+        meta = self.cache_meta(key)
+        if meta is None:
+            return None
+        try:
+            return self._cache_paths(key)[0].read_bytes(), meta
+        except OSError:
+            return None
+
+    def _write_cache(self, key: str, body: bytes | None, headers: Mapping[str, str]) -> None:
+        """Store ``body`` (``None``: the body file is already in place) and its metadata."""
         body_path, meta_path = self._cache_paths(key)
         meta = {
+            "source": cache_source(key),
             "fetched": time.time(),
             "etag": headers.get("etag"),
             "last_modified": headers.get("last-modified"),
         }
         try:
             body_path.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write(body_path, body)
+            if body is not None:
+                _atomic_write(body_path, body)
             _atomic_write(meta_path, json.dumps(meta).encode())
         except OSError as exc:
             log.debug("cache write failed: %s", exc)
@@ -221,7 +369,10 @@ class HttpClient:
         headers: dict[str, str] | None = None,
         json_body: Any = None,
         params: Mapping[str, str] | None = None,
+        dest: Path | None = None,
     ) -> httpx.Response:
+        """Send with retries.  With ``dest`` a 200 body is streamed into that file instead
+        of memory (the returned response then has an empty body)."""
         self._check_url(url)
         _check_secret_headers(urlsplit(url).hostname, headers)
         if self.offline:
@@ -232,9 +383,10 @@ class HttpClient:
         for attempt in range(self.retries + 1):
             started = time.monotonic()
             try:
-                resp = self.client.request(
+                request = self.client.build_request(
                     method, url, headers=headers, json=json_body, params=params
                 )
+                resp = self._receive(self.client.send(request, stream=True), dest)
             except httpx.HTTPError as exc:
                 last_exc = exc
                 ops.info("%s %s failed: %s", method, where, type(exc).__name__)
@@ -245,11 +397,9 @@ class HttpClient:
                     where,
                     resp.status_code,
                     (time.monotonic() - started) * 1000,
-                    _size(len(resp.content)),
+                    _size(_received(resp, dest)),
                 )
                 if resp.status_code not in (429, 500, 502, 503, 504):
-                    if len(resp.content) > MAX_RESPONSE_BYTES:
-                        raise NetworkError(f"response from {urlsplit(url).hostname} too large")
                     return resp
                 last_exc = NetworkError(f"HTTP {resp.status_code}")
                 retry_after = resp.headers.get("retry-after", "")
@@ -260,6 +410,39 @@ class HttpClient:
                 delay = min(delay * 2, 30.0)
         host = urlsplit(url).hostname
         raise NetworkError(f"request to {host} failed: {last_exc}")
+
+    @staticmethod
+    def _receive(resp: httpx.Response, dest: Path | None) -> httpx.Response:
+        """Read a streamed response under the size caps; never buffers more than allowed."""
+        host = resp.request.url.host
+        limit = MAX_DOWNLOAD_BYTES if dest is not None else MAX_RESPONSE_BYTES
+        received = 0
+        chunks: list[bytes] = []
+        try:
+            out = dest.open("wb") if dest is not None and resp.status_code == 200 else None
+            try:
+                for chunk in resp.iter_bytes():
+                    received += len(chunk)
+                    if received > limit:
+                        raise NetworkError(f"response from {host} too large")
+                    if out is not None:
+                        out.write(chunk)
+                    else:
+                        chunks.append(chunk)
+            finally:
+                if out is not None:
+                    out.close()
+        finally:
+            resp.close()
+        resp_headers = httpx.Headers(resp.headers)
+        for name in ("content-encoding", "content-length", "transfer-encoding"):
+            resp_headers.pop(name, None)  # the body below is already decoded
+        return httpx.Response(
+            resp.status_code,
+            headers=resp_headers,
+            content=b"".join(chunks),
+            request=resp.request,
+        )
 
     def get(
         self,
@@ -304,6 +487,50 @@ class HttpClient:
             self._write_cache(key, resp.content, resp.headers)
         return Response(resp.status_code, resp.content)
 
+    def download(self, url: str, *, ttl: float, cache_key: str | None = None) -> tuple[Path, bool]:
+        """Stream a large file into the cache and return ``(path, stale)``.
+
+        The copy is revalidated (ETag / Last-Modified) once older than ``ttl``.  Offline,
+        or when the refresh fails, an existing copy is returned as stale.
+        """
+        key = cache_key or url
+        body_path, _ = self._cache_paths(key)
+        meta = self.cache_meta(key)
+        have = meta is not None and body_path.is_file()
+        age = time.time() - float(meta.get("fetched", 0)) if meta is not None else float("inf")
+        if have and (age <= ttl or self.offline):
+            ops.info("cache hit %s (age %s)", _where(url), _age(age))
+            return body_path, age > ttl
+        if self.offline:
+            raise NetworkError(f"offline mode and no cached copy of {urlsplit(url).hostname}")
+        headers: dict[str, str] = {}
+        if have and meta is not None:
+            if meta.get("etag"):
+                headers["If-None-Match"] = str(meta["etag"])
+            if meta.get("last_modified"):
+                headers["If-Modified-Since"] = str(meta["last_modified"])
+        body_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=body_path.parent, prefix=".tmp-")
+        os.close(fd)
+        partial = Path(tmp)
+        try:
+            resp = self._send("GET", url, headers=headers, dest=partial)
+            if resp.status_code == 304 and have and meta is not None:
+                self._touch_cache(key, meta)
+                return body_path, False
+            if resp.status_code != 200:
+                raise NetworkError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}")
+            partial.replace(body_path)
+            self._write_cache(key, None, resp.headers)
+            return body_path, False
+        except NetworkError:
+            if have:
+                log.warning("using stale cache for %s", urlsplit(url).hostname)
+                return body_path, True
+            raise
+        finally:
+            partial.unlink(missing_ok=True)
+
     def post_json(self, url: str, body: Any, *, headers: dict[str, str] | None = None) -> Response:
         """POST a JSON body (never cached)."""
         resp = self._send("POST", url, json_body=body, headers=headers)
@@ -327,6 +554,19 @@ class HttpClient:
 
     def cache_put_json(self, namespace: str, key: str, value: Any) -> None:
         self._write_cache(f"{namespace}:{key}", json.dumps(value).encode(), {})
+
+
+def _received(resp: httpx.Response, dest: Path | None) -> int:
+    if dest is not None and resp.status_code == 200:
+        return dest.stat().st_size
+    return len(resp.content)
+
+
+def cache_source(key: str) -> str:
+    """What a cache entry came from: the host of a URL key, else the key's namespace."""
+    if key.startswith("https://"):
+        return urlsplit(key).hostname or "?"
+    return key.split(":", 1)[0]
 
 
 def _where(url: str) -> str:

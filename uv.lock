@@ -3262,11 +3262,15 @@ all = [
     { name = "mcp" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "duckduckgo", "google", "groq", "mcp", "mistral", "openai", "openrouter"] },
     { name = "textual" },
+    { name = "truststore" },
     { name = "typst" },
     { name = "uvicorn" },
 ]
 pdf = [
     { name = "typst" },
+]
+system-trust = [
+    { name = "truststore" },
 ]
 tui = [
     { name = "textual" },
@@ -3316,13 +3320,14 @@ requires-dist = [
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai", "google", "groq", "mistral", "openrouter", "mcp", "duckduckgo"], marker = "extra == 'ai'", specifier = ">=2.55,<3" },
     { name = "rich", specifier = ">=14" },
     { name = "startup-sbom", extras = ["ai"], marker = "extra == 'agents-server'" },
-    { name = "startup-sbom", extras = ["tui", "pdf", "ai", "agents-server"], marker = "extra == 'all'" },
+    { name = "startup-sbom", extras = ["tui", "pdf", "ai", "agents-server", "system-trust"], marker = "extra == 'all'" },
     { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2,<9" },
+    { name = "truststore", marker = "extra == 'system-trust'", specifier = ">=0.10.4,<1" },
     { name = "typer", specifier = ">=0.27" },
     { name = "typst", marker = "extra == 'pdf'", specifier = ">=0.15,<0.16" },
     { name = "uvicorn", marker = "extra == 'agents-server'", specifier = ">=0.38" },
 ]
-provides-extras = ["tui", "pdf", "ai", "agents-server", "all"]
+provides-extras = ["tui", "pdf", "ai", "agents-server", "system-trust", "all"]
 
 [package.metadata.requires-dev]
 dev = [

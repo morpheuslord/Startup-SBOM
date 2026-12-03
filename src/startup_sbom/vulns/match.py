@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from startup_sbom.context import ScanContext
@@ -192,9 +193,19 @@ def enrich(ctx: ScanContext, vulns: list[Vulnerability], http: HttpClient) -> li
 
 
 # --------------------------------------------------------------------------- feeds
-def update_feeds(http: HttpClient, *, arch: bool = False) -> dict[str, str]:
-    """Refresh the KEV catalog and EPSS scores (and optionally the Arch tracker) in the
-    cache, for ``startup-sbom db update``.  Returns a status line per feed."""
+def update_feeds(
+    http: HttpClient,
+    *,
+    arch: bool = False,
+    osv: Sequence[str] = (),
+    eol: bool = False,
+) -> dict[str, str]:
+    """Refresh the KEV catalog and EPSS scores in the cache, for ``startup-sbom db update``.
+
+    Optionally also the Arch tracker, the OSV bulk exports of the ``osv`` base
+    ecosystems (the offline mirror) and every endoflife.date product document.
+    Returns a status line per feed.
+    """
     status: dict[str, str] = {}
     try:
         cat = load_kev(http, force=True)
@@ -213,6 +224,20 @@ def update_feeds(http: HttpClient, *, arch: bool = False) -> dict[str, str]:
             status["arch"] = f"ok: {len(groups)} advisory groups"
         except NetworkError as exc:
             status["arch"] = f"error: {exc}"
+    if osv:
+        from startup_sbom.vulns.osvmirror import OsvMirror
+
+        mirror = OsvMirror(http)
+        for bulk in osv:
+            try:
+                status[f"osv/{bulk}"] = mirror.update(bulk)
+            except (NetworkError, OSError, ValueError) as exc:
+                status[f"osv/{bulk}"] = f"error: {exc}"
+    if eol:
+        from startup_sbom.supplychain.eol import update_products
+
+        for product, state in update_products(http).items():
+            status[f"eol/{product}"] = state
     return status
 
 
@@ -244,6 +269,10 @@ def feed_status(http: HttpClient) -> dict[str, str]:
             status["arch"] = f"cached: {len(groups)} advisory groups"
         except NetworkError:
             status["arch"] = "missing"
+        from startup_sbom.vulns.osvmirror import OsvMirror
+
+        for bulk, state in OsvMirror(view).status().items():
+            status[f"osv/{bulk}"] = state
     finally:
         view.close()
     return status

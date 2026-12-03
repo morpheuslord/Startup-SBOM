@@ -39,6 +39,10 @@ class NetworkError(StartupSBOMError):
     """A remote data source could not be reached or returned bad data."""
 
 
+class BundleError(TargetError):
+    """An offline intel bundle is malformed or fails verification (exit code 2)."""
+
+
 class OutputError(StartupSBOMError):
     """A report could not be written."""
 

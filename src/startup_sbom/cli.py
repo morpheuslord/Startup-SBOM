@@ -7,7 +7,7 @@ import os
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -18,6 +18,10 @@ from startup_sbom.context import ScanOptions
 from startup_sbom.errors import StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
 from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+from startup_sbom.netcli import app as net_app
+
+if TYPE_CHECKING:
+    from startup_sbom.net import TlsTrust
 
 log = logging.getLogger("startup_sbom")
 
@@ -42,6 +46,7 @@ app = typer.Typer(
 )
 db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV).")
 app.add_typer(db_app, name="db")
+app.add_typer(net_app, name="net")
 
 
 class Format(StrEnum):
@@ -83,6 +88,37 @@ class CdxSpec(StrEnum):
 def _cache_dir() -> Path | None:
     value = os.environ.get("STARTUP_SBOM_CACHE_DIR")
     return Path(value) if value else None
+
+
+CaBundleOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--ca-bundle",
+        help="PEM file of CAs to trust for HTTPS (env STARTUP_SBOM_CA_BUNDLE).",
+        dir_okay=False,
+    ),
+]
+SystemTrustOpt = Annotated[
+    bool,
+    typer.Option(
+        "--system-trust",
+        help="Trust the OS certificate store (needs the 'system-trust' extra; "
+        "env STARTUP_SBOM_SYSTEM_TRUST=1).",
+    ),
+]
+
+
+def _tls(ca_bundle: Path | None, system_trust: bool) -> TlsTrust:
+    """TLS trust from the flags over the environment, checked before any work starts."""
+    from startup_sbom.errors import NetworkError
+    from startup_sbom.net import TlsTrust
+
+    trust = TlsTrust.from_env().override(ca_bundle=ca_bundle, system=system_trust)
+    try:
+        trust.ssl_context()
+    except NetworkError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--ca-bundle/--system-trust") from exc
+    return trust
 
 
 @app.command()
@@ -244,6 +280,8 @@ def scan(
         float,
         typer.Option("--ai-budget", min=0.0, help="Live analyst spending cap in USD."),
     ] = 0.10,
+    ca_bundle: CaBundleOpt = None,
+    system_trust: SystemTrustOpt = False,
     no_cvss_impact_gate: Annotated[
         bool,
         typer.Option(
@@ -295,6 +333,7 @@ def scan(
         intel_articles=not no_intel_articles,
         mode=mode.value,
         cvss_impact_gate=not no_cvss_impact_gate,
+        tls=_tls(ca_bundle, system_trust),
     )
     missing = [f.value for f in chosen if f.value not in _available_formats()]
     if missing:
@@ -500,15 +539,80 @@ def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
 
 
 @db_app.command("update")
-def db_update() -> None:
-    """Download/refresh KEV and EPSS feeds into the local cache."""
+def db_update(
+    osv: Annotated[
+        str | None,
+        typer.Option(
+            "--osv",
+            help="Also mirror OSV bulk exports for offline scans: a comma list of base "
+            "ecosystems (Debian,PyPI,...), 'redistributable' or 'all'.",
+        ),
+    ] = None,
+    eol: Annotated[
+        bool, typer.Option("--eol", help="Also cache every endoflife.date product.")
+    ] = False,
+    arch: Annotated[bool, typer.Option("--arch", help="Also cache the Arch tracker.")] = False,
+    ca_bundle: CaBundleOpt = None,
+    system_trust: SystemTrustOpt = False,
+) -> None:
+    """Download/refresh KEV and EPSS feeds (and optionally OSV, EOL, Arch) into the cache."""
     from startup_sbom.net import HttpClient
     from startup_sbom.vulns import update_feeds
+    from startup_sbom.vulns.osvmirror import parse_selection
 
     configure_logging()
-    with HttpClient(cache_dir=_cache_dir()) as http:
-        for name, state in sorted(update_feeds(http).items()):
+    try:
+        ecosystems = parse_selection(osv) if osv else []
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--osv") from exc
+    trust = _tls(ca_bundle, system_trust)
+    with HttpClient(cache_dir=_cache_dir(), trust=trust) as http:
+        status = update_feeds(http, arch=arch, osv=ecosystems, eol=eol)
+        for name, state in sorted(status.items()):
             typer.echo(f"{name}: {state}")
+
+
+@db_app.command("export")
+def db_export(
+    bundle: Annotated[
+        Path,
+        typer.Option("--bundle", help="Bundle file to write (intel.tar.zst).", dir_okay=False),
+    ],
+) -> None:
+    """Pack the cache into an offline intel bundle for air-gapped machines."""
+    from startup_sbom.net import default_cache_dir
+    from startup_sbom.vulns.bundle import OfflineBundle
+
+    configure_logging()
+    manifest = OfflineBundle(_cache_dir() or default_cache_dir()).export(bundle)
+    typer.echo(f"wrote {bundle}: {len(manifest.files)} files, {manifest.total_bytes / 1e6:.1f} MB")
+    for source, count in sorted(manifest.sources.items()):
+        typer.echo(f"  {source}: {count} entries")
+
+
+@db_app.command("import")
+def db_import(
+    bundle: Annotated[
+        Path,
+        typer.Argument(help="Bundle made by `db export`.", exists=True, dir_okay=False),
+    ],
+    sha256: Annotated[
+        str | None,
+        typer.Option("--sha256", help="Refuse the bundle unless its SHA-256 matches."),
+    ] = None,
+) -> None:
+    """Verify an offline intel bundle and load it into the cache (no network needed)."""
+    from startup_sbom.net import default_cache_dir
+    from startup_sbom.vulns.bundle import OfflineBundle
+
+    configure_logging()
+    manifest = OfflineBundle(_cache_dir() or default_cache_dir()).import_bundle(
+        bundle, expect_sha256=sha256
+    )
+    typer.echo(
+        f"imported {len(manifest.files)} files ({manifest.total_bytes / 1e6:.1f} MB) "
+        f"from a bundle created {manifest.created or 'at an unknown time'}"
+    )
 
 
 @db_app.command("status")

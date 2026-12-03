@@ -5,6 +5,10 @@
 for :data:`EOL_TTL` seconds through :class:`~startup_sbom.net.HttpClient`; in
 offline mode only the (possibly stale) cache is consulted.  ``is_eol`` is
 computed against today's UTC date from ``eolFrom`` when present.
+
+``startup-sbom db update --eol`` caches the whole product document
+(``/products/{product}``, every release) for each known distribution, so an offline
+scan or an imported intel bundle can answer for any release.
 """
 
 from __future__ import annotations
@@ -111,10 +115,11 @@ def lookup_eol(os_info: OSInfo, http: HttpClient, *, today: date | None = None) 
     url = f"{API}/{product}/releases/{cycle}"
     try:
         data = http.get(url, ttl=EOL_TTL).json()
+        result = data.get("result") if isinstance(data, dict) else None
     except (NetworkError, ValueError) as exc:
-        log.info("EOL lookup for %s %s unavailable: %s", product, cycle, exc)
-        return None
-    result = data.get("result") if isinstance(data, dict) else None
+        result = _from_product(http, product, cycle) if http.offline else None
+        if result is None:
+            log.info("EOL lookup for %s %s unavailable: %s", product, cycle, exc)
     if not isinstance(result, dict):
         return None
     now = today or datetime.now(UTC).date()
@@ -136,3 +141,36 @@ def lookup_eol(os_info: OSInfo, http: HttpClient, *, today: date | None = None) 
         is_eol=is_eol,
         lts=lts if isinstance(lts, bool) else None,
     )
+
+
+def products() -> list[str]:
+    """Every endoflife.date product the lookup can ask for."""
+    return sorted({product for product, _ in _PRODUCTS.values()} | {"centos-stream"})
+
+
+def update_products(http: HttpClient) -> dict[str, str]:
+    """Refresh the full product documents in the cache (``db update --eol``)."""
+    status: dict[str, str] = {}
+    for product in products():
+        try:
+            doc = http.get(f"{API}/{product}", ttl=0.0).json()
+        except (NetworkError, ValueError) as exc:
+            status[product] = f"error: {exc}"
+            continue
+        status[product] = f"ok: {len(_releases(doc))} releases"
+    return status
+
+
+def _releases(doc: Any) -> list[dict[str, Any]]:
+    result = doc.get("result") if isinstance(doc, dict) else None
+    releases = result.get("releases") if isinstance(result, dict) else None
+    return [r for r in releases if isinstance(r, dict)] if isinstance(releases, list) else []
+
+
+def _from_product(http: HttpClient, product: str, cycle: str) -> dict[str, Any] | None:
+    """The ``cycle`` release from a cached product document (see :func:`update_products`)."""
+    try:
+        doc = http.get(f"{API}/{product}", ttl=EOL_TTL).json()
+    except (NetworkError, ValueError):
+        return None
+    return next((r for r in _releases(doc) if str(r.get("name")) == cycle), None)

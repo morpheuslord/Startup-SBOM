@@ -170,7 +170,10 @@ def scan(
     started = datetime.now(UTC)
     owns_http = http is None
     client = http or HttpClient(
-        offline=options.offline, cache_dir=options.cache_dir, timeout=options.http_timeout
+        offline=options.offline,
+        cache_dir=options.cache_dir,
+        timeout=options.http_timeout,
+        trust=options.tls,
     )
     try:
         with open_target(target, platform=options.platform) as acquired:

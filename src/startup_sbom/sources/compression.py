@@ -61,7 +61,7 @@ def sniff_blob(blob: LayerBlob) -> str | None:
         raise TargetError(f"cannot read {blob.label or 'blob'}: {exc}") from exc
 
 
-def _zstd_module() -> Any:
+def zstd_module() -> Any:
     try:
         if sys.version_info >= (3, 14):
             from compression import zstd
@@ -81,7 +81,7 @@ def open_decompressor(fobj: Any, kind: str) -> io.BufferedIOBase:
     if kind == BZIP2:
         return bz2.BZ2File(fobj, mode="rb")
     if kind == ZSTD:
-        reader: io.BufferedIOBase = _zstd_module().ZstdFile(fobj, mode="rb")
+        reader: io.BufferedIOBase = zstd_module().ZstdFile(fobj, mode="rb")
         return reader
     raise TargetError(f"unsupported compression {kind!r}")
 
@@ -89,7 +89,7 @@ def open_decompressor(fobj: Any, kind: str) -> io.BufferedIOBase:
 def _decompression_errors() -> tuple[type[BaseException], ...]:
     errors: list[type[BaseException]] = [OSError, EOFError, lzma.LZMAError, zlib.error]
     with contextlib.suppress(TargetError):
-        errors.append(_zstd_module().ZstdError)
+        errors.append(zstd_module().ZstdError)
     return tuple(errors)
 
 
