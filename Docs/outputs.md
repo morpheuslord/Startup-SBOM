@@ -9,6 +9,7 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `json` | `report.json` | The complete native report, validating against the versioned JSON Schema printed by `startup-sbom schema` |
 | `cyclonedx` | `sbom.cdx.json` | CycloneDX 1.5 / 1.6 (default) / 1.7 (`--cdx-spec`), built with cyclonedx-python-lib |
 | `spdx` | `sbom.spdx.json` | SPDX 2.3 JSON document |
+| `spdx3` | `sbom.spdx3.json` | SPDX 3.0.1 JSON-LD with the Software, SimpleLicensing and Security profiles (vulnerabilities, CVSS/EPSS/KEV/SSVC, VEX) |
 | `sarif` | `results.sarif` | SARIF 2.1.0 for GitHub code scanning and other SARIF viewers |
 | `openvex` | `vex.openvex.json` | OpenVEX 0.2.0 |
 | `cdx-vex` | `vex.cdx.json` | Standalone CycloneDX VEX with BOM-Links |
@@ -23,6 +24,15 @@ Without `-o -`, a Rich console summary is printed as well (`report/console.py`);
 **CycloneDX** follows what Trivy, Syft/Grype and Dependency-Track consume: exactly one `operating-system` component with dependency edges to every package, purls as bom-refs, services as CycloneDX services with endpoints, and vulnerabilities carrying CVSS ratings, CWEs and EPSS/KEV properties. Threats and attack chains stay in the native report, linked through a `threat-model` external reference.
 
 **SPDX** is deliberately a pure inventory — the OS, the container and every package with purl/CPE external refs and `CONTAINS`/`DEPENDS_ON` relationships — because services and threats have no SPDX 2.3 equivalent.
+
+**SPDX 3.0.1** (`-f spdx3`) is a JSON-LD document built from the same inventory as the 2.3 output, so packages, purls, CPEs, suppliers and `dependsOn` edges agree between the two. It declares the `core`, `software`, `simpleLicensing` and `security` profiles:
+
+* the SBOM type is `analyzed` for images, archives and directories, and `deployed` for `host:` and live containers;
+* declared licences are `hasDeclaredLicense` relationships to `LicenseExpression`s; a string that is not a valid SPDX expression becomes a `LicenseRef-` mapped to the verbatim declared text;
+* each vulnerability match is a `hasAssociatedVulnerability` relationship plus one VEX assessment (`affects`, `doesNotAffect`, `fixedIn` or `underInvestigationFor`) decided by the same conservative logic as OpenVEX, and CVSS v2/v3/v4, EPSS, CISA KEV and SSVC assessments when the scan has the data;
+* a VEX status copied from the distribution's advisory is supplied by the distribution, not by Startup-SBOM.
+
+Anything the scan did not observe is left out (absence means "no assertion" in SPDX 3); for example a CVSS entry without a base score, or EPSS without a percentile, is not written. Element IDs are IRIs under `https://github.com/morpheuslord/Startup-SBOM/spdx3/<os>-<uuid>#`, stable for a given scan. The tests validate every variant with the official [spdx3-validate](https://github.com/spdx/spdx3-validate) engine (JSON Schema and SHACL, using the spdx.org 3.0.1 files pinned in `tests/report/schemas/`) and load it with the official [spdx-python-model](https://github.com/spdx/spdx-python-model) bindings.
 
 **SARIF** emits one rule per vulnerability id plus one rule per attack-chain and supply-chain finding kind. Results point at in-image paths relative to `ROOTFS` and carry a stable `primaryLocationLineHash` (the analysed filesystem is not part of the repository). GitHub's limits — 25 000 results/rules per run, 20 tags per rule, 1 000 locations per result — are respected.
 

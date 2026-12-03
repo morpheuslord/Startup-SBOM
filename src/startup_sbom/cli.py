@@ -48,6 +48,7 @@ class Format(StrEnum):
     json = "json"
     cyclonedx = "cyclonedx"
     spdx = "spdx"
+    spdx3 = "spdx3"
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"

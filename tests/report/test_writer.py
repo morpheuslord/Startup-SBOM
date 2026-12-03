@@ -27,6 +27,7 @@ EXPECTED = {
     "json": "report.json",
     "cyclonedx": "sbom.cdx.json",
     "spdx": "sbom.spdx.json",
+    "spdx3": "sbom.spdx3.json",
     "sarif": "results.sarif",
     "openvex": "vex.openvex.json",
     "cdx-vex": "vex.cdx.json",
