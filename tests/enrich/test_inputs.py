@@ -36,14 +36,14 @@ def _refs(sbom: inputs_mod.InputSbom) -> set[str]:
 @pytest.mark.parametrize(
     ("name", "label", "identity"),
     [
-        ("syft.cdx.json", "CycloneDX 1.6", "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
-        ("trivy.cdx.json", "CycloneDX 1.5", "urn:uuid:9f4d1c4e-1f30-4d67-9b4f-2f2a8a1d6c01"),
+        ("syft-cyclonedx.json", "CycloneDX 1.6", "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79"),
+        ("trivy-cyclonedx.json", "CycloneDX 1.5", "urn:uuid:9f4d1c4e-1f30-4d67-9b4f-2f2a8a1d6c01"),
         (
-            "syft.spdx.json",
+            "syft-spdx.json",
             "SPDX 2.3",
             "https://anchore.com/syft/dir/rootfs-5b0d9c1e-7c34-4e0e-8f5f-0a1d2c3b4a59",
         ),
-        ("sbom.spdx3.json", "SPDX 3.0.1", "https://example.test/spdx/doc/rootfs-1"),
+        ("spdx3-sample.json", "SPDX 3.0.1", "https://example.test/spdx/doc/rootfs-1"),
     ],
 )
 def test_fixtures_are_detected_by_content(name: str, label: str, identity: str) -> None:
@@ -57,13 +57,13 @@ def test_fixtures_are_detected_by_content(name: str, label: str, identity: str) 
 
 def test_detection_ignores_the_file_name(tmp_path: Path) -> None:
     misleading = tmp_path / "sbom.spdx.json"
-    misleading.write_bytes((FIXTURES / "trivy.cdx.json").read_bytes())
+    misleading.write_bytes((FIXTURES / "trivy-cyclonedx.json").read_bytes())
     assert read_sbom(misleading).format == "CycloneDX"
 
 
 @pytest.mark.parametrize("spec", ["1.4", "1.5", "1.6", "1.7"])
 def test_every_supported_cyclonedx_version_reads(fixture_doc: Doc, spec: str) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     doc["specVersion"] = spec
     if spec == "1.4":  # 1.4 only has the legacy tools array
         doc["metadata"]["tools"] = [{"vendor": "anchore", "name": "syft", "version": "1.18.1"}]
@@ -73,7 +73,7 @@ def test_every_supported_cyclonedx_version_reads(fixture_doc: Doc, spec: str) ->
 
 
 def test_cyclonedx_keeps_every_component_and_dependency(fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     sbom = _parse(doc)
     assert _refs(sbom) == {c["bom-ref"] for c in doc["components"]}
     assert str(sbom.bom.metadata.component.bom_ref) == "af63bd4c8601b7f1"
@@ -82,7 +82,7 @@ def test_cyclonedx_keeps_every_component_and_dependency(fixture_doc: Doc) -> Non
 
 
 def test_spdx2_translation(fixture_doc: Doc) -> None:
-    sbom = read_sbom(FIXTURES / "syft.spdx.json")
+    sbom = read_sbom(FIXTURES / "syft-spdx.json")
     bom = sbom.bom
     root = bom.metadata.component
     assert root is not None
@@ -114,7 +114,7 @@ def test_spdx2_translation(fixture_doc: Doc) -> None:
 
 
 def test_spdx3_translation() -> None:
-    bom = read_sbom(FIXTURES / "sbom.spdx3.json").bom
+    bom = read_sbom(FIXTURES / "spdx3-sample.json").bom
     assert bom.metadata.component is not None
     assert bom.metadata.component.type.value == "container"
     comps = {str(c.bom_ref): c for c in walk_components(bom)}
@@ -134,13 +134,13 @@ def test_spdx3_translation() -> None:
 
 
 def test_spdx3_version_from_context_when_creation_info_lacks_it(fixture_doc: Doc) -> None:
-    doc = fixture_doc("sbom.spdx3.json")
+    doc = fixture_doc("spdx3-sample.json")
     doc["@graph"] = [el for el in doc["@graph"] if el.get("type") != "CreationInfo"]
     assert _parse(doc).spec_version == "3.0.1"
 
 
 def test_spdx22_is_accepted(fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.spdx.json")
+    doc = fixture_doc("syft-spdx.json")
     doc["spdxVersion"] = "SPDX-2.2"
     assert _parse(doc).label == "SPDX 2.2"
 
@@ -219,7 +219,7 @@ def test_deeply_nested_json_is_refused() -> None:
 
 
 def test_invalid_purl_and_hash_are_dropped_not_fatal(fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     doc["components"][0]["purl"] = "this is not a purl"
     doc["components"][0]["hashes"] = [
         {"alg": "SHA-256", "content": "xyz"},
@@ -235,7 +235,7 @@ def test_invalid_purl_and_hash_are_dropped_not_fatal(fixture_doc: Doc) -> None:
 
 
 def test_hostile_strings_survive_parsing(fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     doc["components"][0]["name"] = "<script>alert(1)</script>\u202e\x00"
     doc["components"][0]["description"] = "x" * 100_000
     sbom = _parse(doc)
@@ -286,7 +286,7 @@ def test_read_refuses_directories_missing_files_and_huge_files(
 
 
 def test_bom_copies_are_independent() -> None:
-    sbom = read_sbom(FIXTURES / "syft.cdx.json")
+    sbom = read_sbom(FIXTURES / "syft-cyclonedx.json")
     copy = sbom.copy_bom()
     next(iter(copy.components)).name = "changed"
     assert "changed" not in {c.name for c in sbom.bom.components}
