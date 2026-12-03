@@ -265,3 +265,56 @@ def test_main_returns_the_gate_exit_code(
         with pytest.raises(SystemExit) as info:
             cli.main()
         assert info.value.code == code, args
+
+
+# --------------------------------------------------------------------- rematch
+def _scanned(root: Path, tmp_path: Path) -> Path:
+    out = tmp_path / "scan"
+    args = ["scan", f"dir:{root}", *BASE, "-q", "--no-live", "-f", "json", "-o", str(out)]
+    assert runner.invoke(cli.app, args).exit_code == 0
+    return out / "report.json"
+
+
+def _rematch_base() -> list[str]:
+    return [a for a in BASE if a != "--no-language-packages"]
+
+
+def test_rematch_re_gates_a_stored_report(
+    root: Path, tmp_path: Path, write: Callable[[str, str | bytes], Path]
+) -> None:
+    stored = _scanned(root, tmp_path)
+    pol = write("p.yaml", KEV_RULE)
+    excs = write("e.yaml", exceptions_yaml("{ vuln: CVE-2099-0001 }"))
+    out = tmp_path / "re"
+    result = runner.invoke(
+        cli.app,
+        ["rematch", str(stored), *_rematch_base(), "-q", "-f", "json", "-o", str(out),
+         "--policy", str(pol), "--exceptions", str(excs)],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    doc = json.loads((out / "report.json").read_text())
+    assert doc["policy"]["verdict"] == "warn"
+    assert "matches no finding" in result.stderr
+    assert json.loads(stored.read_text())["policy"] is None  # the input is never changed
+
+
+def test_rematch_expired_exception_exits_1(
+    root: Path, tmp_path: Path, write: Callable[[str, str | bytes], Path]
+) -> None:
+    stored = _scanned(root, tmp_path)
+    excs = write("e.yaml", exceptions_yaml("{ vuln: CVE-2024-6387 }", expires="2001-01-01"))
+    result = runner.invoke(
+        cli.app, ["rematch", str(stored), *_rematch_base(), "-q", "--exceptions", str(excs)]
+    )
+    assert result.exit_code == 1
+    assert "expired on 2001-01-01" in result.stderr
+
+
+def test_rematch_bad_policy_fails_before_any_work(
+    root: Path, tmp_path: Path, write: Callable[[str, str | bytes], Path]
+) -> None:
+    stored = _scanned(root, tmp_path)
+    pol = write("p.yaml", KEV_RULE.replace("kev: true", "kevv: true"))
+    result = runner.invoke(cli.app, ["rematch", str(stored), "-q", "--policy", str(pol)])
+    assert result.exit_code == 2
+    assert "unknown field 'kevv'" in result.stderr

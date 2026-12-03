@@ -12,14 +12,17 @@ Startup-SBOM is a pipeline of isolated analysis stages that all read the target 
 4. **Analysing executables and linked libraries** — `binaries` computes each service executable's transitive load closure (loader emulation), sweeps for setuid/capability and unmanaged executables, and — with link analysis on — computes the library closures of the setuid/capability binaries too, so threat reversal can tell which libraries a local user can make run as root.
 5. **Confirming with the target's own tools (sandboxed)** (only with `--mode chroot` or `auto`) — `sandbox.open_sandbox()` checks the preconditions and self-tests a bubblewrap sandbox, then `sandbox.run_all()` runs the `systemd`, `loader` and `packages` probes; when the sandbox is unavailable the stage records why and the scan stays static. See [Chroot Mode](chroot-mode.md).
 6. **Inventorying embedded language packages** (optional) — `langpkgs` adds Python, npm, Go, Java and Rust inventories.
-7. **Matching vulnerabilities** (optional) — `vulns.match_vulnerabilities()` queries the enabled sources and enriches with EPSS and KEV.
-8. **Checking end-of-life status** (optional) — `supplychain.eol` queries endoflife.date.
-9. **Analysing supply chain** — `supplychain.analyze()` builds the vendor graph, provenance findings and blast radii.
-10. **Observing code loaded on the live host** (only for `host:`) — `sources.host.ProcReader` reads `/proc/<pid>/maps` and `/proc/<pid>/cgroup`, and `runtime.RuntimeEvidence` records `loaded_in_memory` evidence on packages and `stale_library` findings. See [Runtime Evidence](runtime-evidence.md).
-11. **Reversing vulnerabilities into threats** — `threat.reverse_vulnerabilities()`, including each threat's triggers.
-12. **Prefetching vulnerability intelligence** (optional, `--prefetch-intel`) — `intel.prefetch()`; threats are then re-reversed, because fresh intel (public PoC, active exploitation) may *raise* SSVC exploitation and risk but never lower them.
-13. **Mapping chained attacks** — `threat.build_attack_chains()`.
-14. **Explaining results** — `explain.explain_report()` fills evidence, derivations, exact score decompositions, SSVC traces and the global risk explanation.
+7. **Analysing supply chain** — `supplychain.survey()` reads what only the target can tell: configured repositories and signing keys, file integrity (`--integrity`), unmanaged code and the owners of running files. It records them in `report.inventory`.
+8. **Observing code loaded on the live host** (only for `host:`) — `sources.host.ProcReader` reads `/proc/<pid>/maps` and `/proc/<pid>/cgroup`, and `runtime.RuntimeEvidence` records `loaded_in_memory` evidence on packages and `stale_library` findings (kept in `report.inventory`; the blast-radius stage raises a finding to high once the code it names turns out to be vulnerable). See [Runtime Evidence](runtime-evidence.md).
+9. **Matching vulnerabilities** (optional) — `vulns.match_vulnerabilities()` queries the enabled sources, enriches with EPSS and KEV and applies operator and vendor VEX.
+10. **Checking end-of-life status** (optional) — `supplychain.eol` queries endoflife.date.
+11. **Tracing supply-chain blast radius** — `supplychain.assess()` adds the findings that need only the report (known-compromised releases, EOL, language packages, vendor concentration) and builds the vendor graph, blast radii and vendor summaries.
+12. **Reversing vulnerabilities into threats** — `threat.reverse_vulnerabilities()`, including each threat's triggers.
+13. **Prefetching vulnerability intelligence** (optional, `--prefetch-intel`) — `intel.prefetch()`; threats are then re-reversed, because fresh intel (public PoC, active exploitation) may *raise* SSVC exploitation and risk but never lower them.
+14. **Mapping chained attacks** — `threat.build_attack_chains()`.
+15. **Explaining results** — `explain.explain_report()` fills evidence, derivations, exact score decompositions, SSVC traces and the global risk explanation.
+
+Stages 1–8 are the **inventory** half: the only ones that read the target (identity hints for cloud and Kubernetes credentials are read in stage 1). Between the two halves the pipeline writes `report.inventory` (the warnings, limitations and evidence raised so far, plus the supply-chain facts above). Stages 9–15 are the **assessment** half and read only the report, so `pipeline.rematch()` can run them again on a stored report without the target, and `scan()` with `ScanOptions(result_cache=True)` does that by itself for an archive or image it has already inventoried. See [Rematch and Result Cache](rematch.md).
 
 A finalisation pass sorts every list canonically (so output is independent of analysis order) and computes the summary counters.
 
@@ -66,6 +69,7 @@ metadata (tool, schema_version, scan_id, target, coverage)   os / container
 summary          packages[]        services[]       binaries[]
 vulnerabilities[]  threats[]       attack_chains[]  supply_chain
 intel[]          evidence[]        derivations[]    explanations   ai   warnings[]
+inventory (what a rematch needs: inventory warnings/limitations, supply-chain facts)
 ```
 
 Models reject unknown fields (`extra="forbid"`), so a report either validates against the published schema or fails loudly. Every other format — CycloneDX, SPDX, SARIF, VEX, Markdown, HTML, PDF — renders from a canonicalised copy of this one model, which keeps severity, reachability and identifiers consistent across formats.

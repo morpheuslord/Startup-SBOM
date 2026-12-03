@@ -24,6 +24,7 @@ from startup_sbom.upload.cli import app as upload_app
 
 if TYPE_CHECKING:
     from startup_sbom.enrich import Enrichment
+    from startup_sbom.report import RenderOptions
 
 log = logging.getLogger("startup_sbom")
 
@@ -288,6 +289,16 @@ def scan(
             help="Let confidentiality-only (I:N/A:N) flaws count as code execution.",
         ),
     ] = False,
+    result_cache: Annotated[
+        bool,
+        typer.Option(
+            "--result-cache",
+            help=(
+                "Reuse the stored inventory of an archive or image scanned before (same "
+                "content, tool version and inventory options) and only re-run matching."
+            ),
+        ),
+    ] = False,
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
@@ -328,37 +339,17 @@ def scan(
 ) -> None:
     """Scan a root filesystem, image or container."""
     from startup_sbom.pipeline import scan as run_scan
-    from startup_sbom.report import FORMATS, RenderOptions, print_console, render, write_reports
-    from startup_sbom.report.sign import ReportSigner
+    from startup_sbom.report import RenderOptions
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
     enrichment = _load_enrichment(ctx, sbom)
-    chosen = list(dict.fromkeys(formats or ([Format.cyclonedx] if enrichment else [])))
-    if output == "-" and len(chosen) != 1:
-        raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
-    if output == "-" and chosen[0] is Format.fixes:
-        raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
-    if profile_strict and not profiles:
-        raise typer.BadParameter("--profile-strict needs --profile", param_hint="--profile-strict")
-    if profiles and output == "-":
-        raise typer.BadParameter("--profile writes files; use -o DIR", param_hint="--profile")
-
-    vuln_sources = tuple(
-        s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none"
+    chosen = _chosen_formats(
+        formats, output, enrichment, profiles, profile_strict, sign=sign, offline=offline
     )
-    unknown = set(vuln_sources) - {"osv", "arch", "nvd"}
-    if unknown:
-        raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
-    from startup_sbom.vulns.vex import VexDocument
-
-    for path in vex_files or []:
-        try:
-            VexDocument.load(path)
-        except StartupSBOMError as exc:
-            raise typer.BadParameter(str(exc), param_hint="--vex") from exc
+    _check_vex(vex_files)
     options = ScanOptions(
         offline=offline,
-        vuln_sources=vuln_sources,
+        vuln_sources=_vuln_sources(sources),
         nvd_api_key=os.environ.get("NVD_API_KEY") or None,
         epss=not no_epss,
         kev=not no_kev,
@@ -380,19 +371,8 @@ def scan(
         intel_articles=not no_intel_articles,
         mode=mode.value,
         cvss_impact_gate=not no_cvss_impact_gate,
+        result_cache=result_cache,
     )
-    missing = [f.value for f in chosen if f.value not in _available_formats()]
-    if missing:
-        raise typer.BadParameter(
-            f"format(s) not available in this installation: {', '.join(missing)}"
-        )
-    if sign:
-        try:
-            ReportSigner.preflight(
-                [f.value for f in chosen], offline=offline, to_stdout=output == "-"
-            )
-        except OutputError as exc:
-            raise typer.BadParameter(str(exc), param_hint="--sign") from exc
     err = Console(stderr=True)
     policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before the scan
     if quiet or live is False:
@@ -439,29 +419,245 @@ def scan(
         vex_not_affected_unreachable=vex_unreachable_not_affected,
         overlay=enrichment,
     )
-    if output == "-":
-        if chosen[0] is Format.pdf:
-            from startup_sbom.report import render_bytes
+    _emit(
+        report,
+        chosen,
+        output,
+        render_opts,
+        quiet=quiet,
+        verbose=verbose,
+        notes=analyst_notes,
+        sign=sign,
+    )
+    _gate(
+        report,
+        chosen,
+        output,
+        render_opts,
+        policy_run,
+        fail_on=fail_on,
+        profiles=profiles,
+        profile_strict=profile_strict,
+        quiet=quiet,
+    )
 
-            sys.stdout.buffer.write(render_bytes(report, "pdf", render_opts))
-            sys.stdout.buffer.flush()
-        else:
-            sys.stdout.write(render(report, chosen[0].value, render_opts))
-            sys.stdout.flush()
-    else:
+
+@app.command()
+def rematch(
+    ctx: typer.Context,
+    report_json: Annotated[
+        Path, typer.Argument(metavar="REPORT", help="Native report.json written by a scan.")
+    ],
+    formats: Annotated[
+        list[Format] | None,
+        typer.Option("--format", "-f", help="Report format to write (repeatable)."),
+    ] = None,
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory (default ./startup-sbom-out), or '-' for stdout.",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool, typer.Option("--offline", help="No network access; use cached data only.")
+    ] = False,
+    sources: Annotated[
+        str, typer.Option("--sources", help="Vulnerability sources: osv,arch,nvd or 'none'.")
+    ] = "osv,arch",
+    no_epss: Annotated[bool, typer.Option("--no-epss", help="Skip EPSS enrichment.")] = False,
+    no_kev: Annotated[bool, typer.Option("--no-kev", help="Skip CISA KEV enrichment.")] = False,
+    no_derivative_fallback: Annotated[
+        bool,
+        typer.Option(
+            "--no-derivative-fallback",
+            help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
+        ),
+    ] = False,
+    vex_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--vex",
+            help="OpenVEX, CycloneDX VEX or CSAF 2.0 VEX to apply (repeatable; overrides vendor).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    vendor_vex: Annotated[
+        bool | None,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Apply Red Hat / SUSE CSAF VEX (default: when the distribution matches).",
+        ),
+    ] = None,
+    no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
+    prefetch_intel: Annotated[
+        bool,
+        typer.Option(
+            "--prefetch-intel",
+            help="Fetch advisories, exploit availability and write-ups for top findings.",
+        ),
+    ] = False,
+    cdx_spec: Annotated[
+        CdxSpec, typer.Option("--cdx-spec", help="CycloneDX spec version.")
+    ] = CdxSpec.v16,
+    vex_unreachable_not_affected: Annotated[
+        bool,
+        typer.Option(
+            "--vex-unreachable-not-affected",
+            help="Mark vulns with no execution path as not_affected in VEX.",
+        ),
+    ] = False,
+    no_cvss_impact_gate: Annotated[
+        bool,
+        typer.Option(
+            "--no-cvss-impact-gate",
+            help="Let confidentiality-only (I:N/A:N) flaws count as code execution.",
+        ),
+    ] = False,
+    sbom: Annotated[
+        Path | None,
+        typer.Option(
+            "--sbom",
+            help="Enrich this SBOM from another tool, as in `scan --sbom` (default -f cyclonedx).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    policy: PolicyOpt = None,
+    exceptions: ExceptionsOpt = None,
+    profiles: Annotated[
+        list[ConformanceProfile] | None,
+        typer.Option(
+            "--profile",
+            help=(
+                "Check the SBOM(s) against a conformance profile and write conformance.json "
+                "and conformance.md (repeatable)."
+            ),
+        ),
+    ] = None,
+    profile_strict: Annotated[
+        bool,
+        typer.Option(
+            "--profile-strict",
+            help="Exit 1 when a MUST requirement that an analysed SBOM could meet is not met.",
+        ),
+    ] = False,
+    fail_on: Annotated[
+        FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
+    ] = FailOn.none,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
+    debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
+) -> None:
+    """Re-check a stored report against current vulnerability data, without the target.
+
+    Reloads the inventory of REPORT and re-runs only vulnerability matching,
+    enrichment, EOL, supply-chain reach, threats, SSVC and attack chains.
+    """
+    from startup_sbom.pipeline import rematch as run_rematch
+    from startup_sbom.report import RenderOptions
+    from startup_sbom.report.native import load_report
+
+    configure_logging(verbose=verbose, debug=debug, quiet=quiet)
+    enrichment = _load_enrichment(ctx, sbom)
+    chosen = _chosen_formats(formats, output, enrichment, profiles, profile_strict)
+    _check_vex(vex_files)
+    options = ScanOptions(
+        offline=offline,
+        vuln_sources=_vuln_sources(sources),
+        nvd_api_key=os.environ.get("NVD_API_KEY") or None,
+        epss=not no_epss,
+        kev=not no_kev,
+        derivative_fallback=not no_derivative_fallback,
+        vex_files=tuple(vex_files or ()),
+        vendor_vex=vendor_vex,
+        eol=not no_eol,
+        cache_dir=_cache_dir(),
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        prefetch_intel=prefetch_intel,
+        cvss_impact_gate=not no_cvss_impact_gate,
+    )
+    err = Console(stderr=True)
+    policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before any work
+    report = run_rematch(load_report(report_json), options, strict=debug)
+    if enrichment is not None:
+        summary = enrichment.attach(report)
         if not quiet:
-            print_console(report, Console(), verbose=verbose)
-            _print_analyst_notes(analyst_notes, Console())
-        if chosen:
-            out_dir = Path(output or "startup-sbom-out")
-            outputs = {f.value: out_dir / FORMATS[f.value].default_filename for f in chosen}
-            written = write_reports(report, outputs, render_opts)
-            if sign:
-                written += ReportSigner().sign_reports(outputs)
-            if not quiet:
-                for path in written:
-                    err.print(f"wrote {path}", markup=False, highlight=False)
+            err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
+    policy_run.apply(report)
+    render_opts = RenderOptions(
+        cdx_spec=cdx_spec.value,
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        overlay=enrichment,
+    )
+    _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose)
+    _gate(
+        report,
+        chosen,
+        output,
+        render_opts,
+        policy_run,
+        fail_on=fail_on,
+        profiles=profiles,
+        profile_strict=profile_strict,
+        quiet=quiet,
+    )
 
+
+def _chosen_formats(
+    formats: list[Format] | None,
+    output: str | None,
+    enrichment: Enrichment | None = None,
+    profiles: list[ConformanceProfile] | None = None,
+    profile_strict: bool = False,
+    *,
+    sign: bool = False,
+    offline: bool = False,
+) -> list[Format]:
+    """The requested formats (CycloneDX by default with ``--sbom``), checked against ``-o``
+    and, with ``--sign``, against what can be signed."""
+    chosen = list(dict.fromkeys(formats or ([Format.cyclonedx] if enrichment else [])))
+    if output == "-" and len(chosen) != 1:
+        raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
+    if output == "-" and chosen[0] is Format.fixes:
+        raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
+    if profile_strict and not profiles:
+        raise typer.BadParameter("--profile-strict needs --profile", param_hint="--profile-strict")
+    if profiles and output == "-":
+        raise typer.BadParameter("--profile writes files; use -o DIR", param_hint="--profile")
+    missing = [f.value for f in chosen if f.value not in _available_formats()]
+    if missing:
+        raise typer.BadParameter(
+            f"format(s) not available in this installation: {', '.join(missing)}"
+        )
+    if sign:
+        from startup_sbom.report.sign import ReportSigner
+
+        try:
+            ReportSigner.preflight(
+                [f.value for f in chosen], offline=offline, to_stdout=output == "-"
+            )
+        except OutputError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--sign") from exc
+    return chosen
+
+
+def _gate(
+    report: Report,
+    chosen: list[Format],
+    output: str | None,
+    render_opts: RenderOptions,
+    policy_run: PolicyRun,
+    *,
+    fail_on: FailOn,
+    profiles: list[ConformanceProfile] | None,
+    profile_strict: bool,
+    quiet: bool,
+) -> None:
+    """Conformance files, the policy verdict and the exit code, after the reports are out."""
+    err = Console(stderr=True)
     conformance_failed = False
     if profiles:
         from startup_sbom.conformance import evaluate
@@ -479,6 +675,69 @@ def scan(
     policy_run.announce(report)
     if policy_violated(report, fail_on) or conformance_failed:
         raise typer.Exit(EXIT_POLICY)
+
+
+def _check_vex(vex_files: list[Path] | None) -> None:
+    """Refuse unreadable ``--vex`` documents before any work starts."""
+    from startup_sbom.vulns.vex import VexDocument
+
+    for path in vex_files or []:
+        try:
+            VexDocument.load(path)
+        except StartupSBOMError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--vex") from exc
+
+
+def _vuln_sources(sources: str) -> tuple[str, ...]:
+    """``--sources osv,arch`` as a tuple (``none`` disables matching)."""
+    chosen = tuple(s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none")
+    unknown = set(chosen) - {"osv", "arch", "nvd"}
+    if unknown:
+        raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
+    return chosen
+
+
+def _emit(
+    report: Report,
+    chosen: list[Format],
+    output: str | None,
+    render_opts: RenderOptions,
+    *,
+    quiet: bool,
+    verbose: bool,
+    notes: list[tuple[str, str]] | None = None,
+    sign: bool = False,
+) -> None:
+    """Print the console summary and write the chosen formats (``-o -``: stdout).
+
+    With ``sign``, each written SBOM/VEX file also gets a ``.sigstore.json`` bundle."""
+    from startup_sbom.report import FORMATS, print_console, render, write_reports
+
+    if output == "-":
+        if chosen[0] is Format.pdf:
+            from startup_sbom.report import render_bytes
+
+            sys.stdout.buffer.write(render_bytes(report, "pdf", render_opts))
+            sys.stdout.buffer.flush()
+        else:
+            sys.stdout.write(render(report, chosen[0].value, render_opts))
+            sys.stdout.flush()
+        return
+    if not quiet:
+        print_console(report, Console(), verbose=verbose)
+        _print_analyst_notes(notes or [], Console())
+    if chosen:
+        out_dir = Path(output or "startup-sbom-out")
+        outputs = {f.value: out_dir / FORMATS[f.value].default_filename for f in chosen}
+        written = write_reports(report, outputs, render_opts)
+        if sign:
+            from startup_sbom.report.sign import ReportSigner
+
+            written += ReportSigner().sign_reports(outputs)
+        if not quiet:
+            err = Console(stderr=True)
+            for path in written:
+                err.print(f"wrote {path}", markup=False, highlight=False)
 
 
 def _load_enrichment(ctx: typer.Context, sbom: Path | None) -> Enrichment | None:

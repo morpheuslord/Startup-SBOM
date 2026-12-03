@@ -188,6 +188,38 @@ def test_open_target_end_to_end(
         open_target(f"registry:{reg.ref()}", offline=True)
 
 
+def test_result_cache_keys_registry_images_by_manifest_digest(
+    reg: FakeRegistry,
+    tls: tuple[Any, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from startup_sbom.context import ScanOptions
+    from startup_sbom.pipeline import scan
+    from startup_sbom.resultcache import ResultCache
+
+    publish(reg, single=True)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+
+    def client(**kw: Any) -> HttpClient:
+        return HttpClient(transport=httpx.HTTPTransport(verify=tls[1]), **kw)
+
+    monkeypatch.setattr(regmod, "HttpClient", client)
+    options = ScanOptions(
+        cache_dir=tmp_path / "cache", vuln_sources=(), eol=False, result_cache=True
+    )
+    target = f"registry:{reg.ref()}"
+    runs: list[list[str]] = []
+    for _ in range(2):
+        runs.append([])
+        report = scan(target, options, progress=lambda e: runs[-1].append(e.stage), strict=True)
+    assert "Reading package databases" in runs[0]
+    assert "Reading package databases" not in runs[1]  # the stored inventory was re-used
+    assert report.metadata.target.digest
+    assert report.metadata.target.digest.startswith("sha256:")
+    assert len(ResultCache.under(options.cache_dir).entries()) == 1
+
+
 def test_default_tls_refuses_unknown_ca(
     reg: FakeRegistry, nocreds: CredentialStore, scratch: Path
 ) -> None:

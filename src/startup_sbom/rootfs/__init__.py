@@ -3,6 +3,7 @@
 from startup_sbom.rootfs.base import (
     DEFAULT_READ_LIMIT,
     TEXT_READ_LIMIT,
+    DetachedRootFS,
     FileStat,
     RootFS,
     lexical_join,
@@ -17,6 +18,7 @@ __all__ = [
     "DANGEROUS_CAPS",
     "DEFAULT_READ_LIMIT",
     "TEXT_READ_LIMIT",
+    "DetachedRootFS",
     "DirectoryRootFS",
     "FileCaps",
     "FileStat",

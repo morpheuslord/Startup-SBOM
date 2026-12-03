@@ -37,7 +37,7 @@ HTTP operations log the host and path only, never the query string or headers. W
 * the **raw operations** pane: the last 14 operation lines with timestamps, and the total count;
 * the **live analyst** pane, when `--ai-live` is on.
 
-When stderr is not a terminal (CI logs, redirection), the same information is printed as plain timestamped lines: `[3/11] Discovering services`, then `digest: …`, `stage-failed: …` and `analyst: …` lines. Passing `--journal` or `--ai-live` always runs the scan behind the dashboard, in whichever of the two forms fits stderr.
+When stderr is not a terminal (CI logs, redirection), the same information is printed as plain timestamped lines: `[3/12] Discovering services`, then `digest: …`, `stage-failed: …` and `analyst: …` lines. Passing `--journal` or `--ai-live` always runs the scan behind the dashboard, in whichever of the two forms fits stderr.
 
 Every string shown comes from the scanned system (or from a model) and is untrusted: it goes through `textsafe.safe()` and is rendered as plain `rich` text, never parsed as markup.
 
@@ -50,7 +50,7 @@ Every string shown comes from the scanned system (or from a model) and is untrus
 | `t` | seconds since the scan started (3 decimals) |
 | `kind` | `stage`, `op`, `digest`, `stage-failed`, `analyst-info`, `analyst-done` or `analyst-error` |
 | `stage` | the stage title (empty for analyst start-up) |
-| `message` | for `stage`, the position (`2/11`); otherwise the operation, digest, error or analyst commentary |
+| `message` | for `stage`, the position (`2/12`); otherwise the operation, digest, error or analyst commentary |
 | `data` | the digest's key numbers (only present when there are any) |
 
 ```json

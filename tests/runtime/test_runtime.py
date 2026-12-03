@@ -364,7 +364,10 @@ HOST_ROOT = {
 
 
 def _host_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, procs: dict[str, Proc]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    procs: dict[str, Proc],
+    options: ScanOptions | None = None,
 ) -> tuple[Report, list[str], list[object]]:
     from startup_sbom.pipeline import scan
     from startup_sbom.sources import targets
@@ -379,7 +382,7 @@ def _host_scan(
     activity: list[object] = []
     report = scan(
         "host:",
-        ScanOptions(offline=True, vuln_sources=(), eol=False, language_packages=False),
+        options or ScanOptions(offline=True, vuln_sources=(), eol=False, language_packages=False),
         progress=lambda e: stages.append(e.stage),
         activity=activity.append,
     )
@@ -426,3 +429,69 @@ def test_dir_scan_never_reads_proc(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     report = scan(f"dir:{root}", ScanOptions(offline=True, vuln_sources=(), eol=False))
     assert report.metadata.coverage.live_processes is None
     assert all(not p.loaded_by for p in report.packages)
+
+
+# --------------------------------------------------------------------------- rematch
+#: A unit the report does not know: its stale code is medium until it turns vulnerable.
+UNEXPOSED = "0::/system.slice/backup.service\n"
+
+
+def _comparable(report: Report) -> dict[str, object]:
+    from startup_sbom.report.native import canonical
+
+    data = canonical(report).model_dump(mode="json")
+    for key in ("scan_id", "started", "finished"):
+        data["metadata"].pop(key)
+    return data
+
+
+def _no_proc(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode() -> None:
+        raise AssertionError("a rematch must not read /proc")
+
+    monkeypatch.setattr(host, "ProcReader", explode)
+
+
+def _openssh_vuln(monkeypatch: pytest.MonkeyPatch) -> None:
+    def match(ctx: object, packages: list[object], http: object) -> list[object]:
+        ssh = next(p for p in packages if getattr(p, "name", "") == "openssh-server")
+        return [F.vuln("CVE-2099-0004", ssh, fixed=["1:9.9p1-1"])]
+
+    monkeypatch.setattr("startup_sbom.vulns.match_vulnerabilities", match)
+
+
+def test_rematch_of_a_host_scan_keeps_runtime_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from startup_sbom.pipeline import rematch
+
+    procs = {"812": Proc(line(SSHD, 1, deleted=True), "sshd", UNEXPOSED)}
+    report, _, _ = _host_scan(tmp_path, monkeypatch, procs)
+    assert report.inventory is not None
+    assert [e.kind for e in report.inventory.evidence] == [EvidenceKind.LOADED_IN_MEMORY]
+    (f,) = _stale(report)
+    assert f.severity is Severity.MEDIUM  # not exposed, nothing vulnerable
+    assert report.inventory.supply_chain.stale_packages[f.id]
+    _no_proc(monkeypatch)
+    options = ScanOptions(offline=True, vuln_sources=(), eol=False, language_packages=False)
+    again = rematch(report, options, strict=True)
+    assert _comparable(again) == _comparable(report)
+    assert again.metadata.coverage.live_processes == 1
+
+
+def test_stale_code_turns_high_once_it_is_vulnerable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from startup_sbom.pipeline import rematch
+
+    procs = {"812": Proc(line(SSHD, 1, deleted=True), "sshd", UNEXPOSED)}
+    quiet, _, _ = _host_scan(tmp_path, monkeypatch, procs)
+    assert _stale(quiet)[0].severity is Severity.MEDIUM
+    _openssh_vuln(monkeypatch)
+    options = ScanOptions(offline=True, eol=False, language_packages=False)
+    scanned, _, _ = _host_scan(tmp_path / "again", monkeypatch, procs, options)
+    assert _stale(scanned)[0].severity is Severity.HIGH  # same as before the pipeline split
+    _no_proc(monkeypatch)
+    assert _comparable(rematch(scanned, options, strict=True)) == _comparable(scanned)
+    # A rematch of the quiet inventory learns about the vulnerability and re-rates.
+    assert _stale(rematch(quiet, options, strict=True))[0].severity is Severity.HIGH

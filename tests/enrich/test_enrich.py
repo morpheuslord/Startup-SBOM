@@ -515,3 +515,29 @@ def test_cli_missing_sbom_file(
         == 2
     )
     assert _main(monkeypatch, "enrich", "--sbom", str(tmp_path), f"dir:{rootfs}", *BASE) == 2
+
+
+def test_cli_rematch_with_sbom_matches_enrich(rootfs: Path, tmp_path: Path) -> None:
+    """The overlay is render-time, so a rematch enriches exactly like a scan."""
+    sbom = str(FIXTURES / "syft.cdx.json")
+    first = tmp_path / "scan"
+    args = ["enrich", "--sbom", sbom, f"dir:{rootfs}", *BASE, "-f", "json", "-f", "cyclonedx"]
+    result = runner.invoke(cli.app, [*args, "-o", str(first)])
+    assert result.exit_code == 0, result.output
+    again = tmp_path / "rematch"
+    rematch_base = [a for a in BASE if a != "--no-live"]
+    result = runner.invoke(
+        cli.app,
+        ["rematch", str(first / "report.json"), "--sbom", sbom, *rematch_base, "-o", str(again)],
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "enrich: 7 matched, 2 only in the input SBOM (1 file), 1 only in the scan" in result.output
+    )
+    assert not (again / "report.json").exists()  # --sbom defaults to -f cyclonedx
+    text = (again / "sbom.cdx.json").read_text()
+    _valid(text, "1.6")
+    scanned = json.loads((first / "sbom.cdx.json").read_text())
+    rematched = json.loads(text)
+    for key in ("components", "dependencies", "vulnerabilities"):
+        assert rematched.get(key) == scanned.get(key), key

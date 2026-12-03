@@ -85,6 +85,14 @@ The human-readable reports carry two items that come from the threat model and t
 | `vulnerabilities[].vex[]` | `VexClaim` objects: every VEX statement that matched the finding — `origin` (`user` or `vendor`), `author`, `source` (feed URL, or `file name (sha256:…)`), `status`, `justification`, `statement`, `action`, `product`, `timestamp`, `applied`, `note` |
 | `vulnerabilities[].status_before_vex` | the matcher's status when a VEX statement changed it, else `null` |
 | `metadata.coverage.vex_sources` | VEX documents and vendor feeds consulted (`user:<format>:<file>`, `vendor:redhat`, `vendor:suse`) |
+| `inventory` | What [`startup-sbom rematch`](rematch.md) needs besides `os`, `container`, `identity`, `packages`, `services`, `binaries` and the inventory parts of `metadata.coverage`. `null` in reports written before 2.3, which cannot be re-matched. |
+| `inventory.scan_id`, `inventory.started`, `inventory.tool_version` | the scan that read the target; a rematch keeps them, so you can tell a re-check from a fresh scan |
+| `inventory.warnings`, `inventory.limitations`, `inventory.evidence` | the warnings, coverage limitations and evidence (e.g. `loaded_in_memory`) raised while reading the target; matching ones are recomputed |
+| `inventory.supply_chain.findings` | provenance findings that need the target: repositories, signing keys, file integrity, unmanaged code, `stale_library` |
+| `inventory.supply_chain.vendors` | `Package.id` → vendor, as attributed with the repository trust data of the target |
+| `inventory.supply_chain.file_owners` | running file → owning `Package.id` |
+| `inventory.supply_chain.paths` | in-image path → canonical path, only where symlinks made them differ |
+| `inventory.supply_chain.stale_packages` | `stale_library` finding id → the packages whose replaced code it found running |
 | `policy` | Result of `--policy` / `--exceptions` (`null` when neither was given): `verdict`, `reasons`, `rules[]` (`id`, `action`, `matched` and `accepted` finding ids), `accepted[]` (finding id, kind, vulnerability, package and the full exception), `expired[]`, `unused[]`, `evaluated_on`, and the path and SHA-256 of each file. See [Policy and exceptions](policy.md) |
 
 Policies, exceptions and [diff](diff.md) key findings on the [stable identifiers](#stable-identifiers) below (`threat-…`, `chain-…`, `SC-…`).

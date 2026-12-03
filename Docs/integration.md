@@ -226,4 +226,4 @@ The exit-code policy is available programmatically as `startup_sbom.cli.policy_v
 startup-sbom schema > report.schema.json
 ```
 
-prints the JSON Schema of the native report (`Report`, versioned via `metadata.schema_version`, currently `2.2`). The models forbid unknown fields, so any `report.json` produced by the tool validates against the schema of its version — use it to pin consumers, generate typed clients, or validate archived reports. See [Architecture](architecture.md) for the model itself and [Outputs](outputs.md) for the native format.
+prints the JSON Schema of the native report (`Report`, versioned via `metadata.schema_version`, currently `2.3`). The models forbid unknown fields, so any `report.json` produced by the tool validates against the schema of its version — use it to pin consumers, generate typed clients, or validate archived reports. See [Architecture](architecture.md) for the model itself and [Outputs](outputs.md) for the native format.

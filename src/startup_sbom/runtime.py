@@ -24,6 +24,7 @@ from startup_sbom.models import (
     Report,
     Severity,
     SupplyChainFinding,
+    SupplyChainInventory,
     VulnStatus,
 )
 from startup_sbom.pkgdb.ownership import FileOwnerIndex
@@ -78,8 +79,15 @@ class RuntimeEvidence:
                 if lib.path and lib.package:
                     self.known.setdefault(lib.path, lib.package)
 
-    def apply(self, snap: ProcSnapshot) -> RuntimeSummary:
-        """Record what ``snap`` shows on the report; returns the key numbers."""
+    def apply(
+        self, snap: ProcSnapshot, *, inventory: SupplyChainInventory | None = None
+    ) -> RuntimeSummary:
+        """Record what ``snap`` shows on the report; returns the key numbers.
+
+        With ``inventory`` (a scan) the stale-library findings go there, together with
+        the packages each one names, so :meth:`rate` can weigh them against the
+        vulnerabilities matched later, in a scan or a rematch alike.
+        """
         loaded: dict[str, set[str]] = defaultdict(set)
         first_path: dict[str, str] = {}
         stale: dict[str, _Stale] = {}
@@ -111,8 +119,25 @@ class RuntimeEvidence:
                 pkg.evidence.append(eid)
         self.report.evidence = prov.sorted_evidence()
         findings = [self._finding(s) for s in stale.values()]
-        self._merge(findings)
+        if inventory is None:
+            self.report.supply_chain.findings = _merged(self.report.supply_chain.findings, findings)
+        else:
+            inventory.findings = _merged(inventory.findings, findings)
+            for s in stale.values():
+                inventory.stale_packages[finding_id(STALE, s.who)] = sorted(s.packages)
         return RuntimeSummary(len(snap.processes), len(loaded), len(findings))
+
+    @staticmethod
+    def rate(report: Report, inventory: SupplyChainInventory) -> None:
+        """Raise stored stale-library findings to high when their code is vulnerable."""
+        changed = False
+        for f in report.supply_chain.findings:
+            pkgs = inventory.stale_packages.get(f.id)
+            if pkgs and f.severity is not Severity.HIGH and _vulnerable(report, set(pkgs)):
+                f.severity = Severity.HIGH
+                changed = True
+        if changed:
+            report.supply_chain.findings = _merged(report.supply_chain.findings, [])
 
     # ------------------------------------------------------------------ helpers
     def _who(self, proc: LiveProcess) -> tuple[str, str | None]:
@@ -142,9 +167,7 @@ class RuntimeEvidence:
         pkgs = [self.packages[p] for p in sorted(s.packages)]
         names = ", ".join(f"{p.name} {p.version}" for p in pkgs[:_SHOWN])
         exposed = s.service is not None and self.services[s.service].network_exposed
-        vulnerable = any(
-            v.package in s.packages and v.status in _ACTIVE for v in self.report.vulnerabilities
-        )
+        vulnerable = _vulnerable(self.report, s.packages)
         lines = sorted(set(s.lines))
         if len(lines) > MAX_EVIDENCE:
             lines = [*lines[:MAX_EVIDENCE], f"... and {len(lines) - MAX_EVIDENCE} more"]
@@ -161,11 +184,19 @@ class RuntimeEvidence:
             evidence=lines,
         )
 
-    def _merge(self, findings: list[SupplyChainFinding]) -> None:
-        sc = self.report.supply_chain
-        new = {f.id for f in findings}
-        sc.findings = [f for f in sc.findings if f.id not in new] + findings
-        sc.findings.sort(key=lambda f: (-f.severity.rank, f.kind, f.subject, f.id))
+
+def _merged(
+    old: list[SupplyChainFinding], new: list[SupplyChainFinding]
+) -> list[SupplyChainFinding]:
+    """``old`` with ``new`` replacing findings of the same id, in report order."""
+    ids = {f.id for f in new}
+    out = [f for f in old if f.id not in ids] + new
+    out.sort(key=lambda f: (-f.severity.rank, f.kind, f.subject, f.id))
+    return out
+
+
+def _vulnerable(report: Report, packages: set[str]) -> bool:
+    return any(v.package in packages and v.status in _ACTIVE for v in report.vulnerabilities)
 
 
 def restart_hint(who: str) -> str:

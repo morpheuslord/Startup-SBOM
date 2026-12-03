@@ -142,6 +142,17 @@ def canonical(report: Report) -> Report:
         lst.sort()
     cov.limitations[:] = _dedupe(cov.limitations)
     r.warnings[:] = _dedupe(r.warnings)
+    if r.inventory is not None:
+        inv = r.inventory
+        inv.warnings[:] = _dedupe(inv.warnings)
+        inv.limitations[:] = _dedupe(inv.limitations)
+        isc = inv.supply_chain
+        isc.findings.sort(key=lambda f: f.id)
+        isc.vendors = dict(sorted(isc.vendors.items()))
+        isc.file_owners = dict(sorted(isc.file_owners.items()))
+        isc.paths = dict(sorted(isc.paths.items()))
+        isc.stale_packages = {k: sorted(v) for k, v in sorted(isc.stale_packages.items())}
+        inv.evidence.sort(key=lambda e: e.id)
     return r
 
 
@@ -170,8 +181,8 @@ def json_schema() -> str:
 def load_report(path: Path, max_bytes: int = MAX_REPORT_BYTES) -> Report:
     """Read and validate a native ``report.json`` (regular file, size-capped).
 
-    Raises :class:`~startup_sbom.errors.InputError` with a readable message.
-    Reports from another major schema version are refused.
+    The file is untrusted input: anything that is not a report of this schema major
+    version raises :class:`~startup_sbom.errors.InputError` with a readable message.
     """
     path = Path(path).expanduser()
     try:
@@ -180,27 +191,29 @@ def load_report(path: Path, max_bytes: int = MAX_REPORT_BYTES) -> Report:
         raise InputError(f"cannot open {path}: {exc.strerror or exc}") from exc
     if not stat.S_ISREG(st.st_mode):
         raise InputError(f"not a regular file: {path}")
+    too_big = f"{path} is larger than {max_bytes // (1024 * 1024)} MiB"
     if st.st_size > max_bytes:
-        raise InputError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
+        raise InputError(too_big)
     try:
         with path.open("rb") as fh:
             raw = fh.read(max_bytes + 1)
     except OSError as exc:
         raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
     if len(raw) > max_bytes:
-        raise InputError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
+        raise InputError(too_big)
     try:
         head = json.loads(raw)
     except (ValueError, RecursionError) as exc:
         raise InputError(f"{path} is not valid JSON: {exc}") from exc
-    version = (head.get("metadata") or {}).get("schema_version") if isinstance(head, dict) else None
+    meta = head.get("metadata") if isinstance(head, dict) else None
+    version = meta.get("schema_version") if isinstance(meta, dict) else None
     if isinstance(version, str) and version.split(".")[0] != SCHEMA_VERSION.split(".")[0]:
         raise InputError(
             f"{path} uses report schema {version}; this version reads {SCHEMA_VERSION}.x"
         )
     try:
         return Report.model_validate(head)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         first = str(exc).splitlines()[:3]
         raise InputError(f"{path} is not a startup-sbom report: {' '.join(first)}") from exc
 
