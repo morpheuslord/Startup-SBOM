@@ -1,0 +1,7 @@
+# ClusterFuzzLite build image for the Atheris harnesses in fuzz/.
+# The base image ships Python 3.11, atheris, PyInstaller and compile_python_fuzzer.
+# Pinned by digest: bump it together with a local build_fuzzers + check_build run.
+FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:ddef36ee22c7f36b3e0782a4c336cd863d9f13a276c0c2dc57e42dc06e2e842b
+COPY . $SRC/startup-sbom
+WORKDIR $SRC/startup-sbom
+COPY .clusterfuzzlite/build.sh $SRC/

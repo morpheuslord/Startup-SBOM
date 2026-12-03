@@ -36,3 +36,10 @@ site/
 junit.xml
 .github/codacy/node_modules/
 .codacy/
+
+# Local fuzzing corpora and crash files (fuzz/, see CONTRIBUTING.md)
+/.fuzz/
+/crash-*
+/timeout-*
+/oom-*
+/leak-*

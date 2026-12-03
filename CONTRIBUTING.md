@@ -119,6 +119,42 @@ instead of opening a public issue.
 - CI runs the suite on Linux, macOS and Windows with Python 3.11 to 3.14 (3.15 is
   experimental), plus an end-to-end scan of exported Debian, Alpine and Rocky Linux images.
 
+## Fuzzing
+
+The parsers that read hostile input have [Atheris](https://github.com/google/atheris)
+harnesses in `fuzz/`: the ELF reader and its note decoders (`fuzz_elf.py`), the rpmdb
+header, BDB and NDB readers (`fuzz_rpm.py`), the dpkg/apk/alpm/systemd text parsers
+(`fuzz_text_parsers.py`) and the layered tar filesystem (`fuzz_tar.py`).
+[ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) builds them from
+`.clusterfuzzlite/`, fuzzes every pull request that touches `src/` or `fuzz/` for five
+minutes (`cflite-pr.yml`) and runs every harness for an hour each day (`cflite-batch.yml`).
+
+Run one locally (atheris ships Linux x86_64 wheels only, so it lives in the non-default
+`fuzz` group):
+
+```sh
+uv run --group fuzz python fuzz/make_seeds.py --dirs .fuzz/corpus   # seeds from the test builders
+uv run --group fuzz python fuzz/fuzz_tar.py .fuzz/corpus/fuzz_tar -max_total_time=120
+```
+
+A crash writes `crash-<sha>` in the working directory; replay it with
+`uv run --group fuzz python fuzz/fuzz_tar.py crash-<sha>`. To try the ClusterFuzzLite build itself,
+run `python infra/helper.py build_fuzzers --external $PWD` and then `check_build` from
+an [oss-fuzz](https://github.com/google/oss-fuzz) checkout.
+
+To add a harness, create `fuzz/fuzz_<name>.py` with the shape of the existing ones (a
+`fuzz_one_input(data: bytes)` function, imports inside `atheris.instrument_imports()`, a
+`main()` that calls `atheris.Setup` and `atheris.Fuzz`) and add its seeds to
+`fuzz/make_seeds.py`. Seeds always come from the builders in `tests/`; do not check in
+binary files. `build.sh` picks up every `fuzz/fuzz_*.py` by itself.
+
+**The exception contract rule.** Each harness docstring says which exceptions the code
+under test may raise, and the harness catches exactly those. Confirm a contract in the
+source and the tests before you write it down. When the fuzzer finds a crash, decide
+explicitly: either it is a bug, so fix it in `src/` and add a regression test in
+`tests/`, or it is intended behaviour, so record it in the harness docstring with the
+reason. Never widen the caught exceptions just to silence a finding.
+
 ## Pull requests
 
 1. Fork, create a topic branch from `main`, and keep the change focused.

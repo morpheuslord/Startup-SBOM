@@ -1,0 +1,50 @@
+name: ClusterFuzzLite batch
+
+# Daily hour-long fuzzing of every harness in fuzz/. The grown corpus is kept
+# as an Actions artifact (retention applies) and reused by the next batch run
+# and by PR runs. Persisting it in a separate storage repository would need a
+# long-lived token, so `storage-repo` is deliberately not set.
+
+on:
+  schedule:
+    - cron: "43 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: fuzz (batch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the repository
+      security-events: write # upload crash SARIF to code scanning
+      actions: read # fetch the previous run's corpus artifacts
+    steps:
+      - name: Build fuzzers
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          mode: batch
+          fuzz-seconds: 3600
+          output-sarif: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload SARIF
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: github/codeql-action/upload-sarif@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+        with:
+          sarif_file: cifuzz-sarif/results.sarif
+          checkout_path: cifuzz-sarif
+          category: clusterfuzzlite
