@@ -1,0 +1,18 @@
+# DaemonSet only, as uid 0, including running containers; S3 only (no PVC).
+cronjob:
+  enabled: false
+daemonset:
+  enabled: true
+  runAsRoot: true
+  recursiveReadOnly: ""
+  runningContainers:
+    enabled: true
+intel:
+  existingClaim: startup-sbom-intel
+output:
+  pvc:
+    enabled: false
+  s3:
+    enabled: true
+    command: mc mirror --overwrite /out "store/reports/nodes/${NODE_NAME}"
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z

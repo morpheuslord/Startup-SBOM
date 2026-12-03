@@ -34,7 +34,7 @@ subprocesses outside the security model for no gain over a documented command.
 
 **`scan --sign`.** Optional extra `startup-sbom[sign]` (`sigstore>=4.5,<5`).
 
-- Signs every SBOM/VEX file of the scan (`cyclonedx`, `spdx`, `openvex`, `cdx-vex`)
+- Signs every SBOM/VEX file of the scan (`cyclonedx`, `spdx`, `spdx3`, `openvex`, `cdx-vex`, `csaf-vex`)
   as a *message signature* (`Signer.sign_artifact`), one session and one Fulcio
   certificate for all files, and writes `<file>.sigstore.json` beside each one, the
   default name `sigstore verify` looks for. A DSSE/in-toto statement was not used:
@@ -62,11 +62,12 @@ subprocesses outside the security model for no gain over a documented command.
 - New `upload` command group in its own package (`startup_sbom/upload/`); `cli.py`
   only registers it.
 - Uses the existing `HttpClient`, extended rather than duplicated:
-  - `HttpClient(user_url=...)`: an origin the user named is allowed **for that client
-    instance only**. HTTPS required, any port (Dependency-Track often runs on 8443),
-    no userinfo/query/fragment. `url_allowed(url, user)` gained the optional origin.
-  - `X-Api-Key` is a user-bound secret header: refused to every host except that
-    origin, and refused entirely by clients without one.
+  - The server is a `ScopedOrigin` (the registry target's mechanism) added with
+    `HttpClient.allow()` to that command's client only. `ScopedOrigin.for_server(url)`
+    validates the user's URL (HTTPS, any port since Dependency-Track often runs on
+    8443, no userinfo/query/fragment) and keeps its base path as the only prefix.
+  - `X-Api-Key` is a secret header bound to no public host; only a `ScopedOrigin`
+    with `credentials=True` may receive it, and it is stripped on cross-host redirects.
   - `send_json(method, ...)` generalises `post_json` (now a wrapper) for `PUT`.
   - `NetworkError.status` keeps the HTTP status so the uploader can explain 401/403/404.
 - Flow: `PUT /api/v1/bom` (base64, `autoCreate` default on) → poll
@@ -92,7 +93,8 @@ subprocesses outside the security model for no gain over a documented command.
   `severity_justification`. Verified: reimport with changed EPSS left all findings
   untouched.
 - `unique_id_from_tool` is the threat id `threat-<sha(vuln|pkg)>` (made public as
-  `threat.reverse.threat_id` so matches without a threat get the same scheme).
+  `threat.reverse.threat_id_for`, shared with the policy findings, so matches without
+  a threat get the same scheme).
 
 ### SIEM: `-f ocsf`
 

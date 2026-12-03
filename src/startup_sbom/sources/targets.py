@@ -11,9 +11,10 @@ Grammar (``startup-sbom scan <target>``)::
     docker:<ref>          live engine: container first, then image (also podman:, nerdctl:)
     docker-container:<c>  container only (also podman-/nerdctl-container:, container:)
     docker-image:<ref>    image only (also podman-/nerdctl-image:, image:)
+    registry:<ref>        pull from a registry over HTTPS, no engine (e.g. registry:alpine:3.20)
 
 An existing path is auto-detected.  A bare non-path string is rejected instead
-of silently pulling from a registry.
+of silently pulling from a registry; pulls happen only with an explicit ``registry:``.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from startup_sbom.sources.compression import DEFAULT_MAX_BYTES, Workspace
 from startup_sbom.sources.engine import ENGINE_SCHEMES, open_engine_target
 from startup_sbom.sources.host import open_host
 from startup_sbom.sources.oci import Platform
+from startup_sbom.sources.registry import REGISTRY, ImageReference, open_registry
 from startup_sbom.sources.validate import is_container_ref, is_image_ref
 
 DIR = "dir"
@@ -50,7 +52,7 @@ ARCHIVE = "archive"  # file whose kind is sniffed on open
 
 PATH_SCHEMES = frozenset({DIR, ROOTFS_TAR, DOCKER_ARCHIVE, OCI_DIR, OCI_ARCHIVE, ARCHIVE})
 SCHEME_ALIASES = {"file": ROOTFS_TAR, "rootfs": ROOTFS_TAR}
-SCHEMES = frozenset({*PATH_SCHEMES, HOST, *ENGINE_SCHEMES})
+SCHEMES = frozenset({*PATH_SCHEMES, HOST, REGISTRY, *ENGINE_SCHEMES})
 
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
@@ -97,9 +99,9 @@ def _hint(spec: str) -> str:
     return (
         f"{spec!r} is not an existing path. Prefix it with a scheme, e.g. "
         f"docker:{spec} (local container or image), docker-image:{spec}, "
-        f"podman:{spec}, docker-archive:<file>, oci-archive:<file>, tar:<file> or dir:<path>. "
-        "Images are never pulled from a registry implicitly; use `docker pull` or "
-        "`skopeo copy` first."
+        f"podman:{spec}, registry:{spec} (pull over HTTPS), docker-archive:<file>, "
+        "oci-archive:<file>, tar:<file> or dir:<path>. "
+        "Images are never pulled from a registry implicitly."
     )
 
 
@@ -139,11 +141,6 @@ def parse_target(spec: str) -> TargetSpec:
         return _auto_path(spec)
     scheme, sep, rest = spec.partition(":")
     scheme = SCHEME_ALIASES.get(scheme.lower(), scheme.lower()) if sep else ""
-    if scheme == "registry":
-        raise TargetError(
-            "registry: pulls are not supported; fetch the image first, e.g. "
-            "`skopeo copy docker://<ref> oci-archive:img.tar`, then scan oci-archive:img.tar"
-        )
     if scheme not in SCHEMES:
         if _looks_like_path(spec) and not (is_image_ref(spec) or is_container_ref(spec)):
             raise TargetError(f"path does not exist: {spec}")
@@ -154,6 +151,8 @@ def parse_target(spec: str) -> TargetSpec:
         return TargetSpec(HOST, "/")
     if scheme in PATH_SCHEMES:
         return _parse_path(scheme, rest)
+    if scheme == REGISTRY:
+        return _parse_registry(rest)
     return _parse_engine(scheme, rest)
 
 
@@ -165,7 +164,16 @@ def validate_spec(ts: TargetSpec) -> TargetSpec:
         return _parse_path(ts.scheme, ts.reference)
     if ts.scheme in ENGINE_SCHEMES:
         return _parse_engine(ts.scheme, ts.reference)
+    if ts.scheme == REGISTRY:
+        return _parse_registry(ts.reference)
     raise TargetError(f"unsupported target scheme {ts.scheme!r}")
+
+
+def _parse_registry(ref: str) -> TargetSpec:
+    if not ref:
+        raise TargetError("registry: requires an image reference, e.g. registry:alpine:3.20")
+    ImageReference.parse(ref)
+    return TargetSpec(REGISTRY, ref)
 
 
 def _parse_path(scheme: str, rest: str) -> TargetSpec:
@@ -204,15 +212,22 @@ def open_target(
     platform: str | None = None,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_entries: int = DEFAULT_MAX_ENTRIES,
+    offline: bool = False,
 ) -> AcquiredTarget:
     """Acquire a target as a read-only :class:`RootFS` plus out-of-band metadata.
 
     ``platform`` selects a manifest of a multi-platform image (default: linux/<host
-    arch>).  ``max_bytes`` caps engine output, decompressed data and total layer
-    size; ``max_entries`` caps archive/VFS entries.  Temp files live in one private
-    ``mkdtemp`` directory removed by :meth:`AcquiredTarget.close` (and on errors).
+    arch>).  ``max_bytes`` caps engine output, downloads, decompressed data and total
+    layer size; ``max_entries`` caps archive/VFS entries.  Temp files live in one
+    private ``mkdtemp`` directory removed by :meth:`AcquiredTarget.close` (and on
+    errors).  ``offline`` refuses targets that need the network (``registry:``).
     """
     ts = validate_spec(spec) if isinstance(spec, TargetSpec) else parse_target(spec)
+    if offline and ts.scheme == REGISTRY:
+        raise TargetError(
+            "registry: needs network access and --offline is set; pull the image into an "
+            "OCI archive elsewhere and scan oci-archive:<file> instead"
+        )
     plat = Platform.parse(platform) if platform else None
     reference = ts.reference if ts.scheme == ARCHIVE else str(ts)
     if ts.scheme == HOST:
@@ -252,6 +267,10 @@ def _open_in_workspace(
             reference=reference,
             platform=plat,
             max_entries=max_entries,
+        )
+    if ts.scheme == REGISTRY:
+        return open_registry(
+            ts.reference, ws, reference=reference, platform=plat, max_entries=max_entries
         )
     if ts.scheme in ENGINE_SCHEMES:
         if sys.platform == "win32" and ts.scheme.startswith("nerdctl"):

@@ -15,6 +15,7 @@ Qualifiers are sorted and percent-encoded by ``packageurl-python``.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from packageurl import PackageURL
@@ -190,3 +191,52 @@ def with_qualifiers(purl: str, **qualifiers: str) -> str:
         qualifiers=merged or None,
         subpath=parsed.subpath,
     ).to_string()
+
+
+@dataclass(frozen=True, slots=True)
+class PurlKey:
+    """A parsed purl, used to compare packages across scans and to match patterns.
+
+    ``identity`` names the package regardless of version or distro release
+    (type, namespace, name and the ``arch`` qualifier).  :meth:`covers` treats this
+    purl as a pattern: whatever it states must match, whatever it leaves out is free.
+    """
+
+    type: str
+    namespace: str | None
+    name: str
+    version: str | None = None
+    qualifiers: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def parse(cls, purl: str | None) -> PurlKey | None:
+        """Parse ``purl``; ``None`` when it is not a valid purl."""
+        if not purl or not purl.startswith("pkg:"):
+            return None
+        try:
+            parsed = PackageURL.from_string(purl)
+        except ValueError:
+            return None
+        quals = parsed.qualifiers
+        return cls(
+            type=parsed.type.lower(),
+            namespace=parsed.namespace or None,
+            name=parsed.name,
+            version=parsed.version or None,
+            qualifiers=dict(quals) if isinstance(quals, dict) else {},
+        )
+
+    @property
+    def identity(self) -> str:
+        """``type/namespace/name`` plus ``?arch=`` when present (no version, no distro)."""
+        base = "/".join(p for p in (self.type, self.namespace, self.name) if p)
+        arch = self.qualifiers.get("arch")
+        return f"{base}?arch={arch}" if arch else base
+
+    def covers(self, other: PurlKey) -> bool:
+        """Whether ``other`` matches this purl used as a pattern."""
+        if (self.type, self.namespace, self.name) != (other.type, other.namespace, other.name):
+            return False
+        if self.version is not None and self.version != other.version:
+            return False
+        return all(other.qualifiers.get(k) == v for k, v in self.qualifiers.items())

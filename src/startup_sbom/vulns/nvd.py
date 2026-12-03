@@ -44,11 +44,22 @@ _CPE_SPLIT = re.compile(r"(?<!\\):")
 _METRIC_KEYS = ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2")
 
 
-def parse_cpe(cpe: str) -> dict[str, str] | None:
-    """Split a CPE 2.3 formatted string into its named components."""
-    parts = _CPE_SPLIT.split(cpe.strip())
-    if len(parts) < 6 or parts[0] != "cpe" or parts[1] != "2.3":
-        return None
+def parse_cpe(cpe: str, *, accept_uri: bool = False) -> dict[str, str] | None:
+    """Split a CPE 2.3 formatted string into its named components.
+
+    ``accept_uri`` also takes the CPE 2.2 URI form (``cpe:/o:redhat:enterprise_linux:9``)
+    that vendor CSAF documents use; NVD matching keeps to 2.3 only.
+    """
+    text = cpe.strip()
+    if accept_uri and text.startswith("cpe:/"):
+        uri = [p or "*" for p in text[5:].split(":")]
+        if len(uri) < 3:
+            return None
+        parts = ["cpe", "2.3", *uri]
+    else:
+        parts = _CPE_SPLIT.split(text)
+        if len(parts) < 6 or parts[0] != "cpe" or parts[1] != "2.3":
+            return None
     parts += ["*"] * (13 - len(parts))
     return {
         "part": parts[2],

@@ -112,8 +112,9 @@ def test_missing_paths(tmp_path: Path) -> None:
 
 
 def test_registry_and_unknown() -> None:
-    with pytest.raises(TargetError, match="skopeo"):
-        parse_target("registry:nginx")
+    assert parse_target("registry:nginx") == TargetSpec("registry", "nginx")
+    with pytest.raises(TargetError, match="registry:"):
+        parse_target("registry:")
     with pytest.raises(TargetError):
         parse_target("")
     with pytest.raises(TargetError):

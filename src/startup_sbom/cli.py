@@ -7,7 +7,7 @@ import os
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -15,10 +15,15 @@ from typer.exceptions import TyperException
 
 from startup_sbom import __version__
 from startup_sbom.context import ScanOptions
-from startup_sbom.errors import OutputError, StartupSBOMError, TargetError
+from startup_sbom.errors import InputError, OutputError, StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
-from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+from startup_sbom.models import Report
+from startup_sbom.policy.cli import ExceptionsOpt, PolicyOpt, PolicyRun
+from startup_sbom.policy.gate import FailOn, Gate
 from startup_sbom.upload.cli import app as upload_app
+
+if TYPE_CHECKING:
+    from startup_sbom.enrich import Enrichment
 
 log = logging.getLogger("startup_sbom")
 
@@ -41,7 +46,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV).")
+db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV, vendor VEX).")
 app.add_typer(db_app, name="db")
 app.add_typer(upload_app, name="upload")
 
@@ -50,26 +55,19 @@ class Format(StrEnum):
     json = "json"
     cyclonedx = "cyclonedx"
     spdx = "spdx"
+    spdx3 = "spdx3"
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
+    csaf_vex = "csaf-vex"
     markdown = "markdown"
     html = "html"
     dot = "dot"
     mermaid = "mermaid"
     pdf = "pdf"
+    fixes = "fixes"
     defectdojo = "defectdojo"
     ocsf = "ocsf"
-
-
-class FailOn(StrEnum):
-    none = "none"
-    low = "low"
-    medium = "medium"
-    high = "high"
-    critical = "critical"
-    attend = "attend"
-    act = "act"
 
 
 class Mode(StrEnum):
@@ -84,6 +82,13 @@ class CdxSpec(StrEnum):
     v17 = "1.7"
 
 
+class ConformanceProfile(StrEnum):
+    ntia = "ntia"
+    cisa = "cisa"
+    bsi = "bsi-tr-03183"
+    cra = "cra"
+
+
 def _cache_dir() -> Path | None:
     value = os.environ.get("STARTUP_SBOM_CACHE_DIR")
     return Path(value) if value else None
@@ -91,12 +96,14 @@ def _cache_dir() -> Path | None:
 
 @app.command()
 def scan(
+    ctx: typer.Context,
     target: Annotated[
         str,
         typer.Argument(
             help=(
                 "What to analyse: dir:PATH, host:, tar:FILE, docker-archive:FILE, "
-                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME. "
+                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME, "
+                "registry:REF (pull over HTTPS without an engine). "
                 "A bare existing path is auto-detected."
             ),
         ),
@@ -131,6 +138,22 @@ def scan(
             help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
         ),
     ] = False,
+    vex_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--vex",
+            help="OpenVEX, CycloneDX VEX or CSAF 2.0 VEX to apply (repeatable; overrides vendor).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    vendor_vex: Annotated[
+        bool | None,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Apply Red Hat / SUSE CSAF VEX (default: when the distribution matches).",
+        ),
+    ] = None,
     no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
     no_language_packages: Annotated[
         bool, typer.Option("--no-language-packages", help="Skip Python/npm/Go/Java/Rust.")
@@ -268,6 +291,37 @@ def scan(
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
+    policy: PolicyOpt = None,
+    exceptions: ExceptionsOpt = None,
+    sbom: Annotated[
+        Path | None,
+        typer.Option(
+            "--sbom",
+            help=(
+                "Enrich this CycloneDX 1.4-1.7 / SPDX 2.3 / SPDX 3.0.1 JSON SBOM: -f cyclonedx "
+                "keeps every component of it and adds the scan's findings (default -f cyclonedx)."
+            ),
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    profiles: Annotated[
+        list[ConformanceProfile] | None,
+        typer.Option(
+            "--profile",
+            help=(
+                "Check the SBOM(s) against a conformance profile and write conformance.json "
+                "and conformance.md (repeatable)."
+            ),
+        ),
+    ] = None,
+    profile_strict: Annotated[
+        bool,
+        typer.Option(
+            "--profile-strict",
+            help="Exit 1 when a MUST requirement that an analysed SBOM could meet is not met.",
+        ),
+    ] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
     debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
@@ -278,9 +332,16 @@ def scan(
     from startup_sbom.report.sign import ReportSigner
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
-    chosen = list(dict.fromkeys(formats or []))
+    enrichment = _load_enrichment(ctx, sbom)
+    chosen = list(dict.fromkeys(formats or ([Format.cyclonedx] if enrichment else [])))
     if output == "-" and len(chosen) != 1:
         raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
+    if output == "-" and chosen[0] is Format.fixes:
+        raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
+    if profile_strict and not profiles:
+        raise typer.BadParameter("--profile-strict needs --profile", param_hint="--profile-strict")
+    if profiles and output == "-":
+        raise typer.BadParameter("--profile writes files; use -o DIR", param_hint="--profile")
 
     vuln_sources = tuple(
         s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none"
@@ -288,6 +349,13 @@ def scan(
     unknown = set(vuln_sources) - {"osv", "arch", "nvd"}
     if unknown:
         raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
+    from startup_sbom.vulns.vex import VexDocument
+
+    for path in vex_files or []:
+        try:
+            VexDocument.load(path)
+        except StartupSBOMError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--vex") from exc
     options = ScanOptions(
         offline=offline,
         vuln_sources=vuln_sources,
@@ -295,6 +363,8 @@ def scan(
         epss=not no_epss,
         kev=not no_kev,
         derivative_fallback=not no_derivative_fallback,
+        vex_files=tuple(vex_files or ()),
+        vendor_vex=vendor_vex,
         eol=not no_eol,
         cache_dir=_cache_dir(),
         language_packages=not no_language_packages,
@@ -324,6 +394,7 @@ def scan(
         except OutputError as exc:
             raise typer.BadParameter(str(exc), param_hint="--sign") from exc
     err = Console(stderr=True)
+    policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before the scan
     if quiet or live is False:
         display = "none"
     elif live:
@@ -358,8 +429,15 @@ def scan(
             max_cost=ai_max_cost,
         )
 
+    if enrichment is not None:
+        summary = enrichment.attach(report)
+        if not quiet:
+            err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
+    policy_run.apply(report)
     render_opts = RenderOptions(
-        cdx_spec=cdx_spec.value, vex_not_affected_unreachable=vex_unreachable_not_affected
+        cdx_spec=cdx_spec.value,
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        overlay=enrichment,
     )
     if output == "-":
         if chosen[0] is Format.pdf:
@@ -384,8 +462,48 @@ def scan(
                 for path in written:
                     err.print(f"wrote {path}", markup=False, highlight=False)
 
-    if policy_violated(report, fail_on):
+    conformance_failed = False
+    if profiles:
+        from startup_sbom.conformance import evaluate
+
+        result = evaluate(
+            report, [p.value for p in profiles], [f.value for f in chosen], render_opts
+        )
+        lines = [f"wrote {p}" for p in result.write(Path(output or "startup-sbom-out"))]
+        conformance_failed = profile_strict and bool(result.strict_failures)
+        if not quiet:
+            lines += result.failure_lines() if profile_strict else []
+            for line in lines:
+                err.print(line, markup=False, highlight=False)
+
+    policy_run.announce(report)
+    if policy_violated(report, fail_on) or conformance_failed:
         raise typer.Exit(EXIT_POLICY)
+
+
+def _load_enrichment(ctx: typer.Context, sbom: Path | None) -> Enrichment | None:
+    """The input SBOM of ``--sbom`` (required by ``enrich``), read before the scan starts."""
+    if sbom is None:
+        if ctx.info_name == "enrich":
+            raise typer.BadParameter("enrich needs the SBOM to enrich", param_hint="--sbom")
+        return None
+    from startup_sbom.enrich import Enrichment
+
+    try:
+        return Enrichment.load(sbom)
+    except InputError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--sbom") from exc
+
+
+app.command(
+    "enrich",
+    help=(
+        "Enrich an SBOM from another tool (Syft, Trivy...): scan TARGET and write a "
+        "CycloneDX SBOM that keeps every input component and adds reachability, "
+        "triggers, exposure, SSVC, attack chains, services and vulnerabilities. "
+        "Takes every `scan` option; --sbom is required."
+    ),
+)(scan)
 
 
 def _scan_with_dashboard(
@@ -509,29 +627,27 @@ def _print_analyst_notes(notes: list[tuple[str, str]], console: Console) -> None
 
 
 def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
-    """Whether ``report`` reaches the ``--fail-on`` threshold."""
-    level = FailOn(fail_on)
-    if level is FailOn.none:
-        return False
-    if level in (FailOn.attend, FailOn.act):
-        wanted = {SSVCDecision.ACT}
-        if level is FailOn.attend:
-            wanted.add(SSVCDecision.ATTEND)
-        return any(t.ssvc is not None and t.ssvc.decision in wanted for t in report.threats)
-    threshold = Severity(level.value).rank
-    active = (VulnStatus.AFFECTED, VulnStatus.NO_FIX_AVAILABLE, VulnStatus.UNDER_INVESTIGATION)
-    return any(v.severity.rank >= threshold for v in report.vulnerabilities if v.status in active)
+    """Whether ``report`` fails the CI gate: ``--fail-on`` (minus accepted risk) or the policy."""
+    return Gate(fail_on).violated(report)
 
 
 @db_app.command("update")
-def db_update() -> None:
-    """Download/refresh KEV and EPSS feeds into the local cache."""
+def db_update(
+    vendor_vex: Annotated[
+        bool,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Also refresh the Red Hat / SUSE VEX indexes and cached VEX documents.",
+        ),
+    ] = True,
+) -> None:
+    """Download/refresh KEV, EPSS and vendor VEX feeds into the local cache."""
     from startup_sbom.net import HttpClient
     from startup_sbom.vulns import update_feeds
 
     configure_logging()
     with HttpClient(cache_dir=_cache_dir()) as http:
-        for name, state in sorted(update_feeds(http).items()):
+        for name, state in sorted(update_feeds(http, vendor_vex=vendor_vex).items()):
             typer.echo(f"{name}: {state}")
 
 
@@ -601,6 +717,15 @@ def tui(
     run_tui(report_path=report, target=target)
 
 
+def _mount_core_apps() -> None:
+    """Attach the policy and diff commands (their modules hold the logic)."""
+    from startup_sbom.diff.command import diff_cmd
+    from startup_sbom.policy.cli import app as policy_app
+
+    app.add_typer(policy_app, name="policy")
+    app.command("diff")(diff_cmd)
+
+
 def _mount_optional_apps() -> None:
     """Attach subsystem CLIs that may still be absent in partial installs."""
     try:
@@ -617,19 +742,21 @@ def _mount_optional_apps() -> None:
         app.add_typer(ai_app, name="ai", help="AI analysis, MCP and agent servers.")
 
 
+_mount_core_apps()
 _mount_optional_apps()
 
 
 def main() -> None:
     """Console-script entry point with stable exit codes."""
     try:
-        app(standalone_mode=False)
+        # Without standalone mode click *returns* the code of a raised typer.Exit.
+        code = app(standalone_mode=False)
     except typer.Exit as exc:
         sys.exit(exc.exit_code)
     except (typer.Abort, KeyboardInterrupt):
         Console(stderr=True).print("aborted", markup=False)
         sys.exit(130)
-    except TargetError as exc:
+    except TargetError as exc:  # InputError included: both are usage errors
         Console(stderr=True).print(f"error: {exc}", markup=False, highlight=False)
         sys.exit(EXIT_USAGE)
     except StartupSBOMError as exc:
@@ -651,4 +778,4 @@ def main() -> None:
             highlight=False,
         )
         sys.exit(EXIT_INTERNAL)
-    sys.exit(EXIT_OK)
+    sys.exit(code if isinstance(code, int) else EXIT_OK)

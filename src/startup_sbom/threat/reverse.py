@@ -131,7 +131,7 @@ def _build(
     ssvc_rec, ssvc_reasons = ssvc.assess(
         vuln, facts, consequences, info.level, info.network_exposed
     )
-    threat_id = _threat_id(vuln, pkg)
+    threat_id = threat_id_for(vuln.id, pkg.id)
     inputs = scoring.build_inputs(
         threat_id,
         epss=vuln.epss,
@@ -563,12 +563,8 @@ def _remediation(vuln: Vulnerability) -> str:
     )
 
 
-def _threat_id(vuln: Vulnerability, pkg: Package) -> str:
-    return threat_id(vuln.id, pkg.id)
-
-
-def threat_id(vuln_id: str, package_id: str) -> str:
-    """Stable id of the threat for one ``(vulnerability, package)`` match."""
+def threat_id_for(vuln_id: str, package_id: str) -> str:
+    """Stable threat id of one vulnerability in one package (also the policy finding id)."""
     digest = hashlib.sha256(f"{vuln_id}|{package_id}".encode()).hexdigest()[:12]
     return f"threat-{digest}"
 

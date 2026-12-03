@@ -1,10 +1,11 @@
-"""Forward-chaining rule set R1–R12 over a :class:`FactBase` (research §4).
+"""Forward-chaining rule set R1–R13 over a :class:`FactBase` (research §4).
 
 Each rule is a pure function that reads facts and yields :class:`Edge` objects
 in the privilege lattice ``remote → local:<user> → root →
-container_escape/host → persistence``.  Every edge keeps its rule id, evidence,
-driving threat, ATT&CK technique and any hardening that prunes or downgrades it
-(R12).  The engine (``chains.py``) takes the fixpoint of these edges.
+container_escape/host → persistence``, plus ``root → cloud_credentials`` (R13).
+Every edge keeps its rule id, evidence, driving threat, ATT&CK technique and any
+hardening that prunes or downgrades it (R12).  The engine (``chains.py``) takes
+the fixpoint of these edges.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from dataclasses import dataclass, field
 
 from startup_sbom.models import Consequence, Reachability
 from startup_sbom.threat.facts import (
+    CLOUD_CREDENTIALS,
     CONTAINER_ESCAPE,
     HOST,
     LOCAL_UNPRIV,
@@ -62,6 +64,7 @@ def all_rules() -> list[Callable[[FactBase], Iterator[Edge]]]:
         r9_container_escape,
         r10_supply_chain,
         r11_persistence,
+        r13_cloud_credentials,
     ]
 
 
@@ -307,6 +310,37 @@ def r11_persistence(fb: FactBase) -> Iterator[Edge]:
         likelihood=MISCONFIG_LIKELIHOOD,
         technique_id="T1543.002",
         evidence=[f"with root, the attacker can {detail}"],
+    )
+
+
+# --------------------------------------------------------------------------- R13
+def r13_cloud_credentials(fb: FactBase) -> Iterator[Edge]:
+    """Root on a cloud machine can take its cloud credentials (where cloudg picks up).
+
+    Containers are skipped: the image says nothing about the node it will run on.
+    Unprivileged access to the metadata service is not modelled, so the step only
+    follows root.
+    """
+    cloud = fb.cloud
+    if cloud is None or fb.container is not None:
+        return
+    evidence = []
+    if cloud.instance_id:
+        provider = cloud.provider or "cloud"
+        evidence.append(f"cloud-init recorded {provider} instance {cloud.instance_id}")
+    if cloud.agents:
+        evidence.append("cloud agents installed: " + ", ".join(cloud.agents))
+    if cloud.credential_files:
+        evidence.append("credential files present: " + ", ".join(cloud.credential_files[:5]))
+    where = "the instance metadata service" if cloud.metadata_service else "files on disk"
+    yield Edge(
+        rule="R13",
+        title=f"Cloud credentials reachable from root via {where}",
+        from_state=ROOT,
+        to_state=CLOUD_CREDENTIALS,
+        likelihood=MISCONFIG_LIKELIHOOD,
+        technique_id="T1552.005" if cloud.metadata_service else "T1552.001",
+        evidence=evidence,
     )
 
 

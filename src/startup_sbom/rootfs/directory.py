@@ -95,6 +95,7 @@ class DirectoryRootFS(RootFS):
             mtime=st.st_mtime,
             linkname=link,
             xattrs=xattrs,
+            inode=st.st_ino,
         )
 
     def _listdir_raw(self, cpath: str) -> list[str]:

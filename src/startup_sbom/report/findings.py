@@ -31,7 +31,7 @@ from startup_sbom.report.native import (
     vuln_score,
     vuln_severity,
 )
-from startup_sbom.threat.reverse import threat_id
+from startup_sbom.threat.reverse import threat_id_for
 
 #: Statuses that are not open findings (the distribution says fixed / not affected).
 CLOSED = frozenset({VulnStatus.FIXED, VulnStatus.NOT_AFFECTED})
@@ -68,7 +68,7 @@ class VulnFinding:
     @property
     def uid(self) -> str:
         """The threat id: stable across scans of the same input, also without a threat."""
-        return self.threat.id if self.threat else threat_id(self.vuln.id, self.vuln.package)
+        return self.threat.id if self.threat else threat_id_for(self.vuln.id, self.vuln.package)
 
     @property
     def severity(self) -> Severity:

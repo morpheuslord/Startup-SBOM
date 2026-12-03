@@ -72,9 +72,7 @@ def server() -> FakeDependencyTrack:
 
 @pytest.fixture
 def client(server: FakeDependencyTrack, tmp_path: Path) -> DependencyTrackClient:
-    http = HttpClient(
-        cache_dir=tmp_path, retries=0, transport=httpx.MockTransport(server), user_url=URL
-    )
+    http = HttpClient(cache_dir=tmp_path, retries=0, transport=httpx.MockTransport(server))
     return DependencyTrackClient(URL, KEY, http=http, sleep=lambda _s: None)
 
 
@@ -129,9 +127,7 @@ def test_refusals_carry_a_hint(
 
 
 def test_wrong_key_is_401(server: FakeDependencyTrack, tmp_path: Path) -> None:
-    http = HttpClient(
-        cache_dir=tmp_path, retries=0, transport=httpx.MockTransport(server), user_url=URL
-    )
+    http = HttpClient(cache_dir=tmp_path, retries=0, transport=httpx.MockTransport(server))
     wrong = DependencyTrackClient(URL, "nope", http=http)
     with pytest.raises(NetworkError, match="refused the API key"):
         wrong.upload_bom(b"{}", "shop", "1")

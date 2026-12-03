@@ -7,6 +7,12 @@
 !README.md
 !LICENSE
 !src/
+# The ClusterFuzzLite build (.clusterfuzzlite/Dockerfile) shares this context; it
+# needs the harnesses and the test builders that make_seeds.py uses. The release
+# image above still only copies src/ and the files listed before.
+!fuzz/
+!tests/
+!.clusterfuzzlite/
 
 **/__pycache__
 **/*.py[cod]

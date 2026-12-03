@@ -5,9 +5,9 @@
 * ``GET /api/v1/event/token/{token}`` until Dependency-Track has processed it;
 * ``PUT /api/v1/vex`` with the base64 CycloneDX VEX, once the BOM is in.
 
-The server is the one the user named with ``--url``: it is allowed for this client
-only (``HttpClient(user_url=...)``), and the API key from ``DTRACK_API_KEY`` travels
-in the ``X-Api-Key`` header to that origin and nowhere else.
+The server is the one the user named with ``--url``: a credentialed ``ScopedOrigin``
+on this client only.  The API key from ``DTRACK_API_KEY`` travels in the ``X-Api-Key``
+header to that origin and nowhere else.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from startup_sbom.errors import NetworkError, OutputError
-from startup_sbom.net import HttpClient
+from startup_sbom.net import HttpClient, ScopedOrigin
 
 API_KEY_ENV = "DTRACK_API_KEY"
 MAX_DOCUMENT_BYTES = 128 * 1024 * 1024  # far above real SBOMs; refuses absurd inputs early
@@ -69,8 +69,10 @@ class DependencyTrackClient:
     ) -> None:
         if not api_key.strip():
             raise OutputError(f"no Dependency-Track API key: set {API_KEY_ENV}")
+        origin = ScopedOrigin.for_server(url, credentials=True)
         self.base = url.strip().rstrip("/")
-        self.http = http or HttpClient(user_url=self.base, timeout=120.0, retries=2)
+        self.http = http or HttpClient(timeout=120.0, retries=2)
+        self.http.allow(origin)  # this client only; scans never see the server
         self._headers = {"X-Api-Key": api_key.strip()}
         self.poll_interval = poll_interval
         self._sleep = sleep or time.sleep

@@ -221,7 +221,13 @@ def test_update_feeds_and_status(make_http: MakeHttp, tmp_path: Path) -> None:
     )
     cache = tmp_path / "feeds"
     before = feed_status(make_http(router, cache=cache))
-    assert before == {"kev": "missing", "epss": "missing", "arch": "missing"}
+    assert before == {
+        "kev": "missing",
+        "epss": "missing",
+        "arch": "missing",
+        "redhat-vex": "missing",
+        "suse-vex": "missing",
+    }
     assert router.requests == []
     status = update_feeds(make_http(router, cache=cache), arch=True)
     assert status["kev"].startswith("ok: catalog 2026.10.08")

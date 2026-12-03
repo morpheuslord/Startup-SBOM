@@ -158,7 +158,7 @@ def test_preflight_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_signable_formats_are_sboms_and_vex() -> None:
-    assert {"cyclonedx", "spdx", "openvex", "cdx-vex"} == SIGNABLE_FORMATS
+    assert {"cyclonedx", "spdx", "spdx3", "openvex", "cdx-vex", "csaf-vex"} == SIGNABLE_FORMATS
 
 
 @pytest.mark.parametrize(

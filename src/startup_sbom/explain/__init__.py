@@ -12,6 +12,10 @@ itself* rather than approximated post hoc.  :func:`explain_report` fills:
 * ``Report.explanations``: system risk drivers, candidate fixes, single-fix
   what-ifs and the minimal fix plan(s).
 
+In ``host:`` mode, ``loaded_in_memory`` evidence (code seen mapped by a running
+process) joins the reachability premises and the chain steps it supports.  It
+only ever raises confidence; its absence proves nothing.
+
 It also consumes prefetched exploit intelligence (``Report.intel``): the SSVC
 *Exploitation* input is raised (never lowered) and an ``exploit_maturity`` factor
 is added to the risk formula transparently.
@@ -58,13 +62,16 @@ from startup_sbom.explain.ssvc_trace import Point, trace_bod_26_04, trace_coordi
 from startup_sbom.models import (
     SSVC,
     AttackChain,
+    AttackStep,
     Confidence,
     EvidenceKind,
     Explanations,
     IntelBundle,
+    Package,
     Report,
     SSVCDecision,
     Threat,
+    VexOrigin,
     Vulnerability,
     WhatIf,
 )
@@ -83,6 +90,8 @@ _MITIGATION_MULTIPLIER = {
     "ProtectSystem=strict": 0.9,
 }
 _MAX_LIST = 3
+#: Prefix of the chain-step evidence lines this layer adds from live-host evidence.
+LIVE_PREFIX = "loaded in memory on the live host: "
 
 
 def explain_report(report: Report) -> None:
@@ -130,6 +139,7 @@ class _Engine:
         self.vulns = {(v.id, v.package): v for v in report.vulnerabilities}
         self.pkgs = report.package_by_id()
         self.svcs = report.service_by_id()
+        self.threats = {t.id: t for t in report.threats}
         self.intel: dict[str, IntelBundle] = {}
         for b in sorted(report.intel, key=lambda b: (b.cve, b.fetched_at)):
             self.intel[b.cve.upper()] = b
@@ -311,7 +321,21 @@ class _Engine:
                 retrieved=vuln.modified,
                 confidence=vuln.match_confidence,
             )
-            premises.append(p.derive(f"{vuln.id}@{t.package}", "vuln.match", [pkg_ev, adv]))
+            # VEX statements about this match (operator or vendor), applied or refused
+            vex = [
+                p.fact(
+                    EvidenceKind.USER_INPUT
+                    if c.origin is VexOrigin.USER
+                    else EvidenceKind.ADVISORY,
+                    f"{c.author or c.origin.value} VEX: {c.status.value}"
+                    + (f" ({c.note})" if c.note else ""),
+                    c.source,
+                    locator=c.product,
+                    retrieved=c.timestamp,
+                )
+                for c in vuln.vex
+            ]
+            premises.append(p.derive(f"{vuln.id}@{t.package}", "vuln.match", [pkg_ev, adv, *vex]))
             # -- feeds
             if vuln.epss is not None:
                 pct = (
@@ -370,6 +394,12 @@ class _Engine:
         # -- reachability
         reach: list[str] = [pkg_ev]
         link_conf = self._link_confidence(t) or Confidence.HIGH
+        loaded = self._loaded(pkg)
+        seen = ""
+        if loaded and pkg is not None and (not t.services or set(t.services) & set(pkg.loaded_by)):
+            link_conf = Confidence.HIGH  # the running service really maps this code
+            seen = " (seen loaded in memory)"
+        reach.extend(loaded)
         for sid in t.services[:_MAX_LIST]:
             svc = self.svcs.get(sid)
             source = (svc.unit_path if svc and svc.unit_path else sid) or sid
@@ -382,7 +412,7 @@ class _Engine:
         reach.extend(
             p.fact(
                 EvidenceKind.FILE,
-                "execution path " + " -> ".join(path),
+                "execution path " + " -> ".join(path) + seen,
                 path[0],
                 confidence=link_conf,
             )
@@ -395,6 +425,7 @@ class _Engine:
         )
         reach_dv = p.derive(f"{t.id}#reachability", f"reach.{t.reachability.value}", reach)
         ev["reachability"].append(reach_dv)
+        ev["reachability"].extend(loaded)
         premises.append(reach_dv)
         # -- impact / privilege / mitigations
         if vuln is not None and vuln.cwes:
@@ -424,6 +455,34 @@ class _Engine:
                     p.fact(EvidenceKind.FILE, f"{svc0.id}: {m}", svc0.unit_path or svc0.id)
                 )
         return {k: sorted(set(v)) for k, v in ev.items()}, premises
+
+    def _loaded(self, pkg: Package | None) -> list[str]:
+        """``loaded_in_memory`` evidence ids recorded on ``pkg`` (host: mode only)."""
+        if pkg is None:
+            return []
+        return [
+            e
+            for e in pkg.evidence
+            if (ev := self.prov.evidence.get(e)) is not None
+            and ev.kind is EvidenceKind.LOADED_IN_MEMORY
+        ]
+
+    def _live(self, s: AttackStep) -> list[str]:
+        """Live evidence for a chain step: its threat's package, or its service's code."""
+        if s.threat:
+            t = self.threats.get(s.threat)
+            return self._loaded(self.pkgs.get(t.package)) if t is not None else []
+        svc = self.svcs.get(s.service or "")
+        if svc is None:
+            return []
+        return sorted(
+            {
+                e
+                for pid in svc.packages
+                if (pkg := self.pkgs.get(pid)) is not None and svc.id in pkg.loaded_by
+                for e in self._loaded(pkg)
+            }
+        )
 
     # ------------------------------------------------------------------ SSVC
     def _ssvc(
@@ -542,6 +601,11 @@ class _Engine:
             if not s.id:
                 s.id = step_id(s.rule, s.from_state, s.to_state, s.threat or s.service or "")
             premises: list[str] = []
+            live = self._live(s)
+            for eid in live:
+                line = LIVE_PREFIX + self.prov.evidence[eid].statement
+                if line not in s.evidence:
+                    s.evidence.append(line)
             if s.threat and s.threat in self.risk_dv:
                 premises.append(self.risk_dv[s.threat])
             else:
@@ -553,7 +617,8 @@ class _Engine:
                     else EvidenceKind.FILE
                 )
                 source = s.service or ("container config" if s.rule == "R9" else "rule engine")
-                premises += [p.fact(kind, e, source) for e in s.evidence[:5]]
+                own = [e for e in s.evidence if not e.startswith(LIVE_PREFIX)]
+                premises += [p.fact(kind, e, source) for e in own[:5]]
                 if not premises:
                     premises.append(
                         p.fact(
@@ -563,7 +628,7 @@ class _Engine:
                             confidence=Confidence.MEDIUM,
                         )
                     )
-            s.derivation = p.derive(s.id, f"attack.{s.rule}", premises)
+            s.derivation = p.derive(s.id, f"attack.{s.rule}", premises + live)
             confs.append(p.confidence(s.derivation))
             down = MITIGATION_DOWNGRADE if s.mitigated_by else 1.0
             if s.threat and s.threat in self.likelihood:

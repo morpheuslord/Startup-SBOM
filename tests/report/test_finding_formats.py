@@ -24,7 +24,7 @@ from startup_sbom.report.defectdojo import TEST_TYPE, build_defectdojo, code, ta
 from startup_sbom.report.findings import finding_path, vulnerability_findings
 from startup_sbom.report.native import canonical
 from startup_sbom.report.ocsf import CLASS_UID, OCSF_VERSION, build_ocsf
-from startup_sbom.threat.reverse import threat_id
+from startup_sbom.threat.reverse import threat_id_for
 
 OCSF_SCHEMA = f"ocsf-{OCSF_VERSION}-vulnerability_finding.schema.json"
 
@@ -88,7 +88,7 @@ def test_findings_view_skips_closed_and_uses_threat_ids(report: Report) -> None:
     # no threat: the id follows the threat-id scheme, stable for the same match
     libc = by_id["CVE-2023-0002"]
     assert libc.threat is None
-    assert libc.uid == threat_id("CVE-2023-0002", libc.vuln.package)
+    assert libc.uid == threat_id_for("CVE-2023-0002", libc.vuln.package)
     assert libc.uid.startswith("threat-")
 
 
@@ -260,7 +260,7 @@ def test_defectdojo_unknown_package_and_absurd_sizes() -> None:
         package="pkg:generic/" + "x" * 5000, package_name="n" * 5000, installed_version="9" * 500
     )
     (f,) = build_defectdojo(_with_vulns(v))["findings"]
-    assert f["unique_id_from_tool"] == threat_id(v.id, v.package)
+    assert f["unique_id_from_tool"] == threat_id_for(v.id, v.package)
     assert len(f["title"]) <= 500
     assert len(f["component_name"]) <= 200
     assert len(f["component_version"]) <= 100

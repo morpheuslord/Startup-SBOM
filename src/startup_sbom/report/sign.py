@@ -23,7 +23,7 @@ from startup_sbom.errors import OutputError
 from startup_sbom.report.writer import atomic_write
 
 #: Formats that are SBOMs or VEX documents, the files worth signing.
-SIGNABLE_FORMATS = frozenset({"cyclonedx", "spdx", "openvex", "cdx-vex"})
+SIGNABLE_FORMATS = frozenset({"cyclonedx", "spdx", "spdx3", "openvex", "cdx-vex", "csaf-vex"})
 BUNDLE_SUFFIX = ".sigstore.json"
 TOKEN_ENV = "SIGSTORE_ID_TOKEN"  # noqa: S105 - the variable name, not a secret
 

@@ -329,6 +329,29 @@ def _why_threat(r: Report, threat: Threat) -> Group | None:
     return Group(*parts) if parts else None
 
 
+_VERDICT_STYLE = {"pass": "green", "warn": "yellow", "fail": "bold red"}
+
+
+def policy_panel(r: Report) -> Panel | None:
+    """Policy verdict, its reasons and the accepted-risk count."""
+    p = r.policy
+    if p is None:
+        return None
+    lines = [
+        Text.assemble(
+            ("Verdict: ", "dim"),
+            (p.verdict.upper(), _VERDICT_STYLE[p.verdict]),
+            ("   accepted risk: ", "dim"),
+            str(len(p.accepted)),
+            ("   expired exceptions: ", "dim"),
+            (str(len(p.expired)), "red" if p.expired else ""),
+        )
+    ]
+    lines += [t(x, limit=300) for x in p.reasons]
+    style = _VERDICT_STYLE[p.verdict]
+    return Panel(Group(*lines), title="Policy", title_align="left", border_style=style)
+
+
 def print_console(report: Report, console: Console, *, verbose: bool = False) -> None:
     """Print a polished terminal summary of ``report`` to ``console``."""
     from startup_sbom.viz.terminal import (
@@ -339,6 +362,8 @@ def print_console(report: Report, console: Console, *, verbose: bool = False) ->
 
     r = canonical(report)
     console.print(_header(r))
+    if (pol := policy_panel(r)) is not None:
+        console.print(pol)
     if r.vulnerabilities or r.threats:
         console.print(_charts(r))
     if (svc := _services(r)) is not None:

@@ -23,8 +23,6 @@ import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import pytest
-
 
 @dataclass(frozen=True)
 class File:
@@ -81,6 +79,8 @@ def build_dir(root: Path, spec: Spec) -> Path:
     tar backend runs the same spec there with full fidelity.
     """
     if sys.platform == "win32":
+        import pytest  # only needed here, so fuzz/make_seeds.py can use build_tar without pytest
+
         for path, raw in spec.items():
             reason = _unrepresentable_on_windows(path, _norm(raw))
             if reason is not None:

@@ -1,8 +1,6 @@
 """Hardened HTTP access for remote data sources.
 
 * HTTPS only, to an explicit host allow-list; TLS verification is never disabled.
-* A command that talks to a server the user names (``upload dtrack --url``) gets a
-  client for which that one origin is allowed too; no other client ever sees it.
 * Explicit timeouts, bounded retries with exponential backoff on 429/5xx.
 * Optional on-disk cache with TTL and ETag / Last-Modified revalidation.
 * A hard offline mode: no socket is ever opened, only fresh-or-stale cache is served.
@@ -12,17 +10,18 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import tempfile
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 import platformdirs
@@ -60,16 +59,19 @@ ALLOWED_PATH_PREFIXES: Mapping[str, tuple[str, ...]] = {
         "/nomi-sec/PoC-in-GitHub/master/",
     ),
     "gitlab.com": ("/exploit-database/exploitdb/-/raw/main/files_exploits.csv",),
+    # vendor CSAF VEX feeds (startup_sbom.vulns.vex.feeds)
+    "security.access.redhat.com": ("/data/csaf/v2/vex/",),
+    "ftp.suse.com": ("/pub/projects/security/csaf-vex/",),
 }
 
 # Secret-bearing headers and the only hosts they may ever be sent to.
 SECRET_HEADER_HOSTS: Mapping[str, frozenset[str]] = {
     "authorization": frozenset({"api.github.com"}),
     "apikey": frozenset({"services.nvd.nist.gov"}),
+    "x-api-key": frozenset(),  # Dependency-Track: only ever to the --url ScopedOrigin
 }
-# Credential headers for a server the user named on the command line (Dependency-Track's
-# X-Api-Key).  They may only go to that client's user origin, never to a public host.
-USER_SECRET_HEADERS = frozenset({"x-api-key"})
+# Secret headers a ScopedOrigin with ``credentials=True`` may receive.
+SCOPED_SECRET_HEADERS = frozenset({"authorization", "x-api-key"})
 
 # The optional ``scan --sign`` path talks to Sigstore's public-good instance through
 # sigstore-python's own HTTP stack, not through HttpClient.  The hosts are listed here so
@@ -83,7 +85,6 @@ SIGSTORE_HOSTS = frozenset(
         "oauth2.sigstore.dev",
     }
 )
-
 # Environment variable -> (bound host, header name, value template).
 _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
     ("GITHUB_TOKEN", "api.github.com", "Authorization", "Bearer {}"),
@@ -91,52 +92,89 @@ _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
-Origin = tuple[str, int]
+@dataclass(frozen=True, slots=True)
+class ScopedOrigin:
+    """An extra origin that one :class:`HttpClient` may reach, never added globally.
+
+    Used for endpoints the user names on the command line: the registry of a
+    ``registry:`` target and the token service that registry points to, or the
+    Dependency-Track server of ``upload dtrack``.  Requests stay HTTPS-only and below
+    ``prefixes``; ``credentials`` lets the origin receive an ``Authorization`` or
+    ``X-Api-Key`` header.
+    """
+
+    host: str
+    port: int | None
+    prefixes: tuple[str, ...]
+    credentials: bool = False
+
+    def matches(self, host: str, port: int | None) -> bool:
+        return host == self.host and (port or 443) == (self.port or 443)
+
+    @classmethod
+    def for_server(cls, url: str, *, credentials: bool = False) -> ScopedOrigin:
+        """The origin of a server base URL the user gave (``https://host[:port][/base]``)."""
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError as exc:
+            raise NetworkError(f"invalid server URL: {exc}") from exc
+        if parts.scheme != "https" or not parts.hostname:
+            raise NetworkError("the server URL must start with https:// and name a host")
+        if parts.username is not None or parts.password is not None:
+            raise NetworkError("the server URL must not carry credentials")
+        if parts.query or parts.fragment:
+            raise NetworkError("the server URL must not have a query or fragment")
+        base = parts.path.rstrip("/") + "/"
+        return cls(parts.hostname, port, (base,), credentials=credentials)
 
 
-def user_origin(url: str) -> Origin:
-    """``(host, port)`` of a server URL the user gave; it must be plain ``https://``."""
-    try:
-        parts = urlsplit(url.strip())
-        port = parts.port or 443
-    except ValueError as exc:
-        raise NetworkError(f"invalid server URL: {exc}") from exc
-    if parts.scheme != "https" or not parts.hostname:
-        raise NetworkError("the server URL must start with https:// and name a host")
-    if parts.username is not None or parts.password is not None:
-        raise NetworkError("the server URL must not carry credentials")
-    if parts.query or parts.fragment:
-        raise NetworkError("the server URL must not have a query or fragment")
-    return parts.hostname, port
+def _path_allowed(path: str, prefixes: Iterable[str]) -> bool:
+    if "%" in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
+        return False
+    return any(path == p or (p.endswith("/") and path.startswith(p)) for p in prefixes)
 
 
-def url_allowed(url: str, user: Origin | None = None) -> bool:
+def url_allowed(url: str, scoped: Iterable[ScopedOrigin] = ()) -> bool:
     """True when ``url`` is HTTPS to an allow-listed host (and path, where restricted).
 
-    ``user`` is the origin of a server the user named for one client; any HTTPS path
-    on exactly that host and port is allowed as well.
+    ``scoped`` origins are matched on host, port and path prefix.
     """
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return False
-    if parts.scheme != "https" or parts.username is not None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.username:
         return False
     host = parts.hostname or ""
-    if user is not None and (host, port or 443) == user:
+    if any(o.matches(host, parts.port) and _path_allowed(parts.path, o.prefixes) for o in scoped):
         return True
-    if port not in (None, 443):
+    if parts.port not in (None, 443):
         return False
     if host in ALLOWED_HOSTS:
         return True
     prefixes = ALLOWED_PATH_PREFIXES.get(host)
-    if not prefixes:
+    return bool(prefixes) and _path_allowed(parts.path, prefixes or ())
+
+
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def redirect_allowed(origin: str, target: str) -> bool:
+    """True when a content-addressed download may follow a redirect from ``origin`` to ``target``.
+
+    Registries hand blobs off to storage hosts they choose (a CDN, S3, GCS), so the
+    target host is not allow-listed; the caller verifies the digest of what comes back.
+    The hop must stay HTTPS without userinfo, on port 443 or the origin's own port, and
+    may not point at a link-local, unspecified or multicast IP literal (cloud metadata).
+    """
+    src, dst = urlsplit(origin), urlsplit(target)
+    if dst.scheme != "https" or dst.username or not dst.hostname:
         return False
-    path = parts.path
-    if "%" in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
+    if dst.port not in (None, 443, src.port):
         return False
-    return any(path == p or (p.endswith("/") and path.startswith(p)) for p in prefixes)
+    try:
+        ip = ipaddress.ip_address(dst.hostname)
+    except ValueError:
+        return True
+    return not (ip.is_link_local or ip.is_unspecified or ip.is_multicast)
 
 
 def auth_headers(url: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -152,19 +190,23 @@ def auth_headers(url: str, env: Mapping[str, str] | None = None) -> dict[str, st
 
 
 def _check_secret_headers(
-    url: str, headers: Mapping[str, str] | None, user: Origin | None = None
+    url: str, headers: Mapping[str, str] | None, scoped: Iterable[ScopedOrigin] = ()
 ) -> None:
     parts = urlsplit(url)
-    host = parts.hostname
+    host = parts.hostname or ""
     for name in headers or {}:
-        key = name.lower()
-        if key in USER_SECRET_HEADERS:
-            if user is None or (host, parts.port or 443) != user:
-                raise NetworkError(f"refusing to send credential header to {host}")
+        bound = SECRET_HEADER_HOSTS.get(name.lower())
+        if bound is None or host in bound:
             continue
-        bound = SECRET_HEADER_HOSTS.get(key)
-        if bound is not None and host not in bound:
-            raise NetworkError(f"refusing to send credential header to {host}")
+        if name.lower() in SCOPED_SECRET_HEADERS and any(
+            o.credentials and o.matches(host, parts.port) for o in scoped
+        ):
+            continue
+        raise NetworkError(f"refusing to send credential header to {host}")
+
+
+def _strip_secret_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    return {k: v for k, v in (headers or {}).items() if k.lower() not in SECRET_HEADER_HOSTS}
 
 
 MAX_RESPONSE_BYTES = 256 * 1024 * 1024
@@ -196,17 +238,15 @@ class HttpClient:
         timeout: float = 30.0,
         retries: int = 3,
         transport: httpx.BaseTransport | None = None,
-        user_url: str | None = None,
     ) -> None:
         self.offline = offline
-        # A server the user named for this client only (e.g. their Dependency-Track).
-        self.user_origin = user_origin(user_url) if user_url is not None else None
         self.cache_dir = cache_dir if cache_dir is not None else default_cache_dir()
         self.retries = retries
         self._client: httpx.Client | None = None
         self._timeout = httpx.Timeout(timeout, connect=min(timeout, 10.0))
         self._transport = transport
         self._lock = threading.Lock()
+        self.scoped: list[ScopedOrigin] = []
 
     # -- plumbing -------------------------------------------------------------
     @property
@@ -233,8 +273,13 @@ class HttpClient:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def allow(self, origin: ScopedOrigin) -> None:
+        """Let this client (only) reach ``origin``; see :class:`ScopedOrigin`."""
+        if origin not in self.scoped:
+            self.scoped.append(origin)
+
     def _check_url(self, url: str) -> None:
-        if not url_allowed(url, self.user_origin):
+        if not url_allowed(url, self.scoped):
             host = urlsplit(url).hostname
             raise NetworkError(f"refusing request to non-allow-listed URL: {host}")
 
@@ -274,7 +319,7 @@ class HttpClient:
             log.debug("cache touch failed: %s", exc)
 
     # -- requests -------------------------------------------------------------
-    def _send(
+    def send(
         self,
         method: str,
         url: str,
@@ -282,9 +327,54 @@ class HttpClient:
         headers: dict[str, str] | None = None,
         json_body: Any = None,
         params: Mapping[str, str] | None = None,
+        data: Mapping[str, str] | None = None,
+        stream: bool = False,
+        redirects: int = 0,
     ) -> httpx.Response:
+        """Send one request (retrying 429/5xx) and return the raw response.
+
+        With ``stream=True`` the body is left unread and the caller must close the
+        response.  ``redirects`` > 0 follows up to that many hops allowed by
+        :func:`redirect_allowed`; only callers that verify a digest of the body may
+        ask for that.  Credential headers are dropped when a hop changes host.
+        """
         self._check_url(url)
-        _check_secret_headers(url, headers, self.user_origin)
+        first = url
+        for _hop in range(redirects + 1):
+            resp = self._attempt(
+                method,
+                url,
+                headers=headers,
+                json_body=json_body,
+                params=params,
+                data=data,
+                stream=stream,
+            )
+            location = resp.headers.get("location")
+            if not redirects or resp.status_code not in REDIRECT_STATUSES or not location:
+                return resp
+            resp.close()
+            target = urljoin(url, location)
+            if not redirect_allowed(first, target):
+                dest = urlsplit(target).hostname
+                raise NetworkError(f"refusing redirect from {urlsplit(url).hostname} to {dest}")
+            if urlsplit(target).netloc != urlsplit(url).netloc:
+                headers = _strip_secret_headers(headers)
+            url, params = target, None
+        raise NetworkError(f"too many redirects from {urlsplit(first).hostname}")
+
+    def _attempt(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None,
+        json_body: Any,
+        params: Mapping[str, str] | None,
+        data: Mapping[str, str] | None,
+        stream: bool,
+    ) -> httpx.Response:
+        _check_secret_headers(url, headers, self.scoped)
         if self.offline:
             raise NetworkError("offline mode: network access disabled")
         delay = 1.0
@@ -293,25 +383,32 @@ class HttpClient:
         for attempt in range(self.retries + 1):
             started = time.monotonic()
             try:
-                resp = self.client.request(
-                    method, url, headers=headers, json=json_body, params=params
+                request = self.client.build_request(
+                    method, url, headers=headers, json=json_body, params=params, data=data
                 )
+                resp = self.client.send(request, stream=stream)
             except httpx.HTTPError as exc:
                 last_exc = exc
                 ops.info("%s %s failed: %s", method, where, type(exc).__name__)
             else:
+                length = resp.headers.get("content-length", "")
+                if not stream:
+                    size = _size(len(resp.content))
+                else:
+                    size = _size(int(length)) if length.isdigit() else "streamed"
                 ops.info(
                     "%s %s → %d (%.0f ms, %s)",
                     method,
                     where,
                     resp.status_code,
                     (time.monotonic() - started) * 1000,
-                    _size(len(resp.content)),
+                    size,
                 )
                 if resp.status_code not in (429, 500, 502, 503, 504):
-                    if len(resp.content) > MAX_RESPONSE_BYTES:
+                    if not stream and len(resp.content) > MAX_RESPONSE_BYTES:
                         raise NetworkError(f"response from {urlsplit(url).hostname} too large")
                     return resp
+                resp.close()
                 last_exc = NetworkError(f"HTTP {resp.status_code}")
                 retry_after = resp.headers.get("retry-after", "")
                 if retry_after.isdigit():
@@ -350,7 +447,7 @@ class HttpClient:
             if meta.get("last_modified"):
                 req_headers["If-Modified-Since"] = str(meta["last_modified"])
         try:
-            resp = self._send("GET", url, headers=req_headers, params=params)
+            resp = self.send("GET", url, headers=req_headers, params=params)
         except NetworkError:
             if cached is not None:
                 log.warning("using stale cache for %s", urlsplit(url).hostname)
@@ -375,7 +472,7 @@ class HttpClient:
         self, method: str, url: str, body: Any, *, headers: dict[str, str] | None = None
     ) -> Response:
         """Send a JSON body with ``method`` (POST, PUT, ...); never cached."""
-        resp = self._send(method, url, json_body=body, headers=headers)
+        resp = self.send(method, url, json_body=body, headers=headers)
         if not 200 <= resp.status_code < 300:
             raise NetworkError(
                 f"HTTP {resp.status_code} from {urlsplit(url).hostname}", status=resp.status_code
