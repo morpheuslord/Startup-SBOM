@@ -65,13 +65,14 @@ class ActivityEvent:
 ActivityFn = Callable[[ActivityEvent], None]
 
 
-def _stage_count(options: ScanOptions) -> int:
+def _stage_count(options: ScanOptions, live_host: bool = False) -> int:
     optional = (
         options.language_packages,
         bool(options.vuln_sources),
         options.eol,
         options.prefetch_intel,
         options.mode != "static",
+        live_host,
     )
     return 8 + sum(optional)
 
@@ -87,6 +88,7 @@ class _Stages:
         strict: bool,
         cancel: threading.Event | None = None,
         activity: ActivityFn | None = None,
+        live_host: bool = False,
     ) -> None:
         self.ctx = ctx
         self.progress = progress
@@ -95,7 +97,7 @@ class _Stages:
         self.strict = strict
         self.cancel = cancel
         self.index = 0
-        self.total = _stage_count(ctx.options)
+        self.total = _stage_count(ctx.options, live_host)
 
     @contextmanager
     def stage(self, title: str) -> Iterator[None]:
@@ -184,7 +186,14 @@ def scan(
                 ),
                 container=acquired.container,
             )
-            stages = _Stages(ctx, progress, strict=strict, cancel=cancel, activity=activity)
+            stages = _Stages(
+                ctx,
+                progress,
+                strict=strict,
+                cancel=cancel,
+                activity=activity,
+                live_host=acquired.live_host,
+            )
             if activity is not None:
                 ctx.on_warning = lambda message: stages.emit("warning", message)
             capture = (
@@ -322,6 +331,10 @@ def _run(
         )
         stages.digest(dg.supply_chain_digest, report)
 
+    if live_host:
+        with stages.stage("Observing code loaded on the live host"):
+            _runtime_evidence(report, ctx, owners, stages)
+
     with stages.stage("Reversing vulnerabilities into threats"):
         report.threats = threat.reverse_vulnerabilities(report, ctx)
         stages.digest(dg.threats_digest, report.threats)
@@ -388,6 +401,48 @@ def _chroot_probes(
         + "; ".join(f"{o.name}: {o.summary}" for o in outcomes),
         probes=coverage.runtime_probes,
         sandboxed_runs=box.runs,
+    )
+
+
+def _runtime_evidence(
+    report: Report, ctx: ScanContext, owners: FileOwnerIndex, stages: _Stages
+) -> None:
+    """host: mode: which packages' code is in memory, and what still runs replaced code."""
+    from startup_sbom.log import ops
+    from startup_sbom.runtime import RuntimeEvidence
+    from startup_sbom.sources.host import MAX_PROCESSES, ProcReader
+
+    snap = ProcReader().snapshot()
+    ops.info(
+        "proc: %s process(es) read, %s unreadable, %s in other mount namespaces",
+        f"{len(snap.processes):,}",
+        f"{snap.unreadable:,}",
+        f"{snap.other_namespace:,}",
+    )
+    summary = RuntimeEvidence(report, ctx.fs, owners).apply(snap)
+    report.metadata.coverage.live_processes = summary.processes
+    if snap.unreadable:
+        ctx.limit(
+            f"runtime evidence: the memory maps of {snap.unreadable:,} process(es) could not be "
+            "read (run as root to see every process); stale-library findings may be missing"
+        )
+    if snap.other_namespace:
+        ctx.limit(
+            f"runtime evidence: {snap.other_namespace:,} process(es) run in other mount "
+            "namespaces (containers) and were not compared; scan their images to cover them"
+        )
+    if snap.truncated:
+        ctx.limit(
+            f"runtime evidence: only the first {MAX_PROCESSES:,} processes were read; "
+            "stale-library findings may be missing"
+        )
+    stages.emit(
+        "digest",
+        f"{summary.processes:,} live process(es) read; code of {summary.loaded_packages:,} "
+        f"package(s) in memory; {summary.stale:,} service(s) still run replaced code",
+        processes=summary.processes,
+        loaded_packages=summary.loaded_packages,
+        stale=summary.stale,
     )
 
 

@@ -41,9 +41,21 @@ The human-readable reports carry two items that come from the threat model and t
 * **Trigger column.** The threat tables of the console, Markdown and HTML reports have a *Trigger* column with each threat's strongest trigger — `kind subject (fired by)`, plus `+N` when there are more, e.g. `setuid /usr/bin/passwd (local user) +2` or `boot systemd:ssh.service (network)` — and `none` when nothing on the system runs the vulnerable code. See [Triggers](vulnerabilities-and-threats.md#triggers).
 * **Analysis mode.** The coverage section starts with an *Analysis mode* line: `static`, or `chroot (sandboxed probes: loader, packages, systemd)` when [chroot mode](chroot-mode.md) ran.
 
+## Native report schema 2.3
+
+`metadata.schema_version` is `2.3`. Compared with 2.2 it adds:
+
+| Field | Meaning |
+|---|---|
+| `packages[].loaded_by` | `host:` only: who has the package's code mapped right now (service id, unit, or `process:<name>`); see [Runtime Evidence](runtime-evidence.md) |
+| `packages[].evidence` | evidence ids about the package (the `loaded_in_memory` entry) |
+| `evidence[].kind` value `loaded_in_memory` | a mapping seen in `/proc/<pid>/maps` of the live host |
+| `supply_chain.findings[].kind` value `stale_library` | a process still runs code that was deleted or replaced on disk; `subject` is the service to restart |
+| `metadata.coverage.live_processes` | `host:` only: how many processes' memory maps were read |
+
 ## Native report schema 2.2
 
-`metadata.schema_version` is `2.2`. Compared with 2.1 it adds:
+Compared with 2.1, schema 2.2 added:
 
 | Field | Meaning |
 |---|---|
