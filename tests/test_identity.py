@@ -282,6 +282,7 @@ def test_junk_instance_id_is_dropped(make_fs: MakeFS, content: str) -> None:
         '{"ds": {"dynamic": {"instance-identity": {"document": "nope"}}}}',
         "[" * 100_000 + "]" * 100_000,
     ],
+    ids=lambda v: repr(v)[:40],  # huge inputs: keep test ids under the OS env-var limit
 )
 def test_malformed_instance_data_is_ignored(make_fs: MakeFS, content: str) -> None:
     assert _read(make_fs({"/run/cloud-init/instance-data.json": content})) is None

@@ -101,6 +101,7 @@ def test_auths_forms(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "raw",
     [b"not json", b"[1, 2]", b"null", b"{" * 50_000, b"\xff\xfe"],
+    ids=lambda v: repr(v)[:40],  # huge inputs: keep test ids under the OS env-var limit
 )
 def test_broken_config_is_ignored(tmp_path: Path, raw: bytes) -> None:
     s = store(tmp_path, raw)

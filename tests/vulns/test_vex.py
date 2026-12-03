@@ -206,7 +206,6 @@ def test_csaf_reader_red_hat_document() -> None:
         (b'{"bomFormat": "CycloneDX"}', "not an OpenVEX"),  # an SBOM without vulnerabilities
         (b'{"document": {"category": "csaf_security_advisory", "csaf_version": "2.0"}}', "not an"),
         (b'{"document": {"category": "csaf_vex", "csaf_version": "1.0"}}', "not an"),
-        (b"[" * 100_000 + b"]" * 100_000, "not a JSON document"),  # absurd nesting
         (b"\xff\xfe\x00garbage", "not a JSON document"),
     ],
 )

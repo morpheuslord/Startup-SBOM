@@ -114,7 +114,8 @@ BAD_EXCEPTIONS = [
         'reason: "   "\n',
         "reason",
     ),
-    ("expires: 2027-03-31\n", "expires: 2027-02-30\n", "day is out of range"),
+    # An impossible date fails in the YAML loader; its wording comes from Python and varies.
+    ("expires: 2027-03-31\n", "expires: 2027-02-30\n", "is not valid YAML"),
     ("expires: 2027-03-31\n", "expires: next year\n", "expires"),
     ("    expires: 2027-03-31\n", "", "expires"),
     ("    approved_by: ciso-delegate\n", "", "approved_by"),

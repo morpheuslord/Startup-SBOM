@@ -109,6 +109,7 @@ def test_parse_maps_absurd_input(text: str) -> None:
         ("0::/system.slice/not-a-unit\n", None),
         ("0::" + "/x.slice" * 5000 + "\n", None),
     ],
+    ids=lambda v: repr(v)[:40],  # huge inputs: keep test ids under the OS env-var limit
 )
 def test_unit_of(text: str, unit: str | None) -> None:
     assert unit_of(text) == unit
