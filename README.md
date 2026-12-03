@@ -10,6 +10,7 @@
   <a href="https://pypi.org/project/startup-sbom/"><img src="https://img.shields.io/pypi/v/startup-sbom" alt="PyPI version"></a>
   <a href="https://pypi.org/project/startup-sbom/"><img src="https://img.shields.io/pypi/pyversions/startup-sbom" alt="Python versions"></a>
   <a href="https://github.com/morpheuslord/Startup-SBOM/actions/workflows/ci.yml"><img src="https://github.com/morpheuslord/Startup-SBOM/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/morpheuslord/Startup-SBOM"><img src="https://api.scorecard.dev/projects/github.com/morpheuslord/Startup-SBOM/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://morpheuslord.github.io/Startup-SBOM/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-06b6d4" alt="Documentation"></a>
   <a href="https://github.com/morpheuslord/Startup-SBOM/blob/main/LICENSE"><img src="https://img.shields.io/pypi/l/startup-sbom" alt="License: MIT"></a>
   <a href="https://cyclonedx.org/tool-center/#!td=startup_sbom"><img src="https://img.shields.io/badge/CycloneDX-Tool%20Center-0d6efd" alt="Listed in the CycloneDX Tool Center"></a>
