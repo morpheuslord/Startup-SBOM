@@ -173,7 +173,7 @@ def scan(
         offline=options.offline, cache_dir=options.cache_dir, timeout=options.http_timeout
     )
     try:
-        with open_target(target, platform=options.platform) as acquired:
+        with open_target(target, platform=options.platform, offline=options.offline) as acquired:
             ctx = ScanContext(fs=acquired.fs, options=options, container=acquired.container)
             report = Report(
                 metadata=ScanMetadata(

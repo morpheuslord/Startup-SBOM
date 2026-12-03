@@ -37,7 +37,7 @@ A failing sink never breaks the scan. The CLI dashboard, the `--journal` file, t
 | Module | Responsibility |
 |---|---|
 | `rootfs/` | Read-only, root-confined VFS: directory-backed and (layered) tar-backed implementations, file-capability decoding |
-| `sources/` | Target parsing and acquisition: directories, the live host, tarballs, docker-archives, OCI layouts/archives, live engine containers and images; compression sniffing and the byte-budgeted workspace; hostile-input validation |
+| `sources/` | Target parsing and acquisition: directories, the live host, tarballs, docker-archives, OCI layouts/archives, live engine containers and images, registry pulls over the OCI distribution API with Docker credential lookup; compression sniffing and the byte-budgeted workspace; hostile-input validation |
 | `pkgdb/` | dpkg, rpm (sqlite/BDB/NDB), apk and alpm readers plus the path → owning-package index — see [Package Databases](package-databases.md) |
 | `initsys/` | systemd, SysV, OpenRC, runit, s6, supervisord, inittab, container-entrypoint, cron and udev analysers — see [Init Systems](init-systems.md) |
 | `binaries/` | Bounds-checked ELF reader, dynamic-loader emulation (glibc and musl search order), shebang parsing, privileged/unmanaged executable sweep |

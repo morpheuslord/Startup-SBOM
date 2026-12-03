@@ -193,7 +193,8 @@ def oci_files(
 
     manifests = []
     for arch, variant, raws in platforms:
-        cd = add(json.dumps(image_config(arch, variant=variant)).encode())
+        cfg = json.dumps(image_config(arch, variant=variant)).encode()
+        cd = add(cfg)
         lds = []
         for r in raws:
             c = compress(r, compression)
@@ -202,7 +203,7 @@ def oci_files(
             {
                 "schemaVersion": 2,
                 "mediaType": MT_MANIFEST,
-                "config": {"mediaType": MT_CONFIG, "digest": cd, "size": 1},
+                "config": {"mediaType": MT_CONFIG, "digest": cd, "size": len(cfg)},
                 "layers": lds,
             }
         ).encode()

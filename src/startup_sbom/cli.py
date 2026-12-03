@@ -92,7 +92,8 @@ def scan(
         typer.Argument(
             help=(
                 "What to analyse: dir:PATH, host:, tar:FILE, docker-archive:FILE, "
-                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME. "
+                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME, "
+                "registry:REF (pull over HTTPS without an engine). "
                 "A bare existing path is auto-detected."
             ),
         ),
