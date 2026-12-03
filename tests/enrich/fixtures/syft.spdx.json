@@ -1,0 +1,137 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "/rootfs",
+  "documentNamespace": "https://anchore.com/syft/dir/rootfs-5b0d9c1e-7c34-4e0e-8f5f-0a1d2c3b4a59",
+  "creationInfo": {
+    "licenseListVersion": "3.25",
+    "creators": ["Organization: Anchore, Inc", "Tool: syft-1.18.1"],
+    "created": "2026-11-20T09:14:03Z"
+  },
+  "packages": [
+    {
+      "name": "bash",
+      "SPDXID": "SPDXRef-Package-deb-bash-8b1ecb2d4c1b5c2e",
+      "versionInfo": "5.2.15-2",
+      "supplier": "Person: Matthias Klose (doko@debian.org)",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "GPL-3.0-only",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceType": "cpe23Type",
+          "referenceLocator": "cpe:2.3:a:bash:bash:5.2.15-2:*:*:*:*:*:*:*"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12"
+        }
+      ]
+    },
+    {
+      "name": "openssh-server",
+      "SPDXID": "SPDXRef-Package-deb-openssh-server-0d6a7c0b6dfa5a91",
+      "versionInfo": "1:9.2p1-2+deb12u3",
+      "downloadLocation": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "licenseConcluded": "BSD-2-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:deb/debian/openssh-server@1:9.2p1-2%2Bdeb12u3?arch=amd64&upstream=openssh&distro=debian-12"
+        }
+      ]
+    },
+    {
+      "name": "libc6",
+      "SPDXID": "SPDXRef-Package-deb-libc6-11aa",
+      "versionInfo": "2.36-9+deb12u4",
+      "downloadLocation": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "checksums": [
+        { "algorithm": "SHA256", "checksumValue": "9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9" },
+        { "algorithm": "SHA1", "checksumValue": "not-hex" }
+      ],
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&upstream=glibc&distro=debian-12"
+        }
+      ]
+    },
+    {
+      "name": "ghost",
+      "SPDXID": "SPDXRef-Package-deb-ghost-55ee",
+      "versionInfo": "1.0-1",
+      "downloadLocation": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12"
+        }
+      ]
+    },
+    {
+      "name": "tzdata",
+      "SPDXID": "SPDXRef-Package-deb-tzdata-33cc",
+      "versionInfo": "2024a-0+deb12u1",
+      "downloadLocation": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "name": "/rootfs",
+      "SPDXID": "SPDXRef-DocumentRoot-Directory-rootfs",
+      "downloadLocation": "NOASSERTION",
+      "primaryPackagePurpose": "FILE",
+      "copyrightText": "NOASSERTION"
+    }
+  ],
+  "files": [
+    {
+      "fileName": "/usr/bin/bash",
+      "SPDXID": "SPDXRef-File-usr-bin-bash-6ac9c6b2b0d5f2f8",
+      "checksums": [
+        { "algorithm": "SHA256", "checksumValue": "0f343b0931126a20f133d67c2b018a3b5e3c0c8b5f1b2a3d4e5f60718293a4b5" }
+      ],
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": ""
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relatedSpdxElement": "SPDXRef-DocumentRoot-Directory-rootfs",
+      "relationshipType": "DESCRIBES"
+    },
+    {
+      "spdxElementId": "SPDXRef-DocumentRoot-Directory-rootfs",
+      "relatedSpdxElement": "SPDXRef-Package-deb-bash-8b1ecb2d4c1b5c2e",
+      "relationshipType": "CONTAINS"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-deb-libc6-11aa",
+      "relatedSpdxElement": "SPDXRef-Package-deb-openssh-server-0d6a7c0b6dfa5a91",
+      "relationshipType": "DEPENDENCY_OF"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-deb-bash-8b1ecb2d4c1b5c2e",
+      "relatedSpdxElement": "SPDXRef-File-usr-bin-bash-6ac9c6b2b0d5f2f8",
+      "relationshipType": "DEPENDS_ON"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-deb-bash-8b1ecb2d4c1b5c2e",
+      "relatedSpdxElement": "SPDXRef-Package-missing",
+      "relationshipType": "DEPENDS_ON"
+    }
+  ]
+}

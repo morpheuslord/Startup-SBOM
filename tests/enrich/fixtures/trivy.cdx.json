@@ -1,0 +1,123 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:9f4d1c4e-1f30-4d67-9b4f-2f2a8a1d6c01",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-20T09:20:11+00:00",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "group": "aquasecurity",
+          "name": "trivy",
+          "version": "0.58.1"
+        }
+      ]
+    },
+    "component": {
+      "bom-ref": "pkg:oci/web@sha256%3A4f7b0c1d2e3f40516273849a5b6c7d8e9f00112233445566778899aabbccddee?arch=amd64&repository_url=registry.example%2Fweb",
+      "type": "container",
+      "name": "registry.example/web:1.0",
+      "purl": "pkg:oci/web@sha256%3A4f7b0c1d2e3f40516273849a5b6c7d8e9f00112233445566778899aabbccddee?arch=amd64&repository_url=registry.example%2Fweb",
+      "properties": [
+        { "name": "aquasecurity:trivy:SchemaVersion", "value": "2" },
+        { "name": "aquasecurity:trivy:ImageID", "value": "sha256:4f7b0c1d2e3f40516273849a5b6c7d8e9f00112233445566778899aabbccddee" }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "b7a4c8a5-0d7f-4b1d-9a0f-6b4f6a1c2d3e",
+      "type": "operating-system",
+      "name": "debian",
+      "version": "12.5",
+      "properties": [
+        { "name": "aquasecurity:trivy:Class", "value": "os-pkgs" },
+        { "name": "aquasecurity:trivy:Type", "value": "debian" }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12.5",
+      "type": "library",
+      "supplier": { "name": "Matthias Klose <doko@debian.org>" },
+      "name": "bash",
+      "version": "5.2.15-2",
+      "licenses": [{ "license": { "name": "GPL-3.0" } }],
+      "purl": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12.5",
+      "properties": [
+        { "name": "aquasecurity:trivy:PkgID", "value": "bash@5.2.15-2" },
+        { "name": "aquasecurity:trivy:PkgType", "value": "debian" },
+        { "name": "aquasecurity:trivy:SrcName", "value": "bash" },
+        { "name": "aquasecurity:trivy:SrcVersion", "value": "5.2.15" },
+        { "name": "aquasecurity:trivy:SrcRelease", "value": "2" }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/openssh-server@9.2p1-2%2Bdeb12u3?arch=amd64&distro=debian-12.5&epoch=1",
+      "type": "library",
+      "name": "openssh-server",
+      "version": "1:9.2p1-2+deb12u3",
+      "purl": "pkg:deb/debian/openssh-server@9.2p1-2%2Bdeb12u3?arch=amd64&distro=debian-12.5&epoch=1",
+      "properties": [
+        { "name": "aquasecurity:trivy:PkgType", "value": "debian" },
+        { "name": "aquasecurity:trivy:SrcEpoch", "value": "1" }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&distro=debian-12.5",
+      "type": "library",
+      "name": "libc6",
+      "version": "2.36-9+deb12u4",
+      "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&distro=debian-12.5",
+      "properties": [{ "name": "aquasecurity:trivy:PkgType", "value": "debian" }]
+    },
+    {
+      "bom-ref": "0c3e7f1a-8a4d-4c55-a2a3-5b0e9d7c6f10",
+      "type": "library",
+      "name": "tzdata",
+      "version": "2024a-0+deb12u1",
+      "properties": [{ "name": "aquasecurity:trivy:PkgType", "value": "debian" }]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12.5",
+      "type": "library",
+      "name": "ghost",
+      "version": "1.0-1",
+      "purl": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12.5",
+      "properties": [{ "name": "aquasecurity:trivy:PkgType", "value": "debian" }]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:oci/web@sha256%3A4f7b0c1d2e3f40516273849a5b6c7d8e9f00112233445566778899aabbccddee?arch=amd64&repository_url=registry.example%2Fweb",
+      "dependsOn": ["b7a4c8a5-0d7f-4b1d-9a0f-6b4f6a1c2d3e"]
+    },
+    {
+      "ref": "b7a4c8a5-0d7f-4b1d-9a0f-6b4f6a1c2d3e",
+      "dependsOn": [
+        "0c3e7f1a-8a4d-4c55-a2a3-5b0e9d7c6f10",
+        "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12.5",
+        "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12.5",
+        "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&distro=debian-12.5",
+        "pkg:deb/debian/openssh-server@9.2p1-2%2Bdeb12u3?arch=amd64&distro=debian-12.5&epoch=1"
+      ]
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "bom-ref": "CVE-2026-0001:ghost",
+      "id": "CVE-2026-0001",
+      "source": { "name": "debian", "url": "https://salsa.debian.org/security-tracker-team/security-tracker" },
+      "ratings": [{ "source": { "name": "nvd" }, "score": 7.5, "severity": "high", "method": "CVSSv31", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H" }],
+      "description": "A made-up flaw in a package only the input SBOM lists.",
+      "affects": [
+        {
+          "ref": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12.5",
+          "versions": [{ "version": "1.0-1", "status": "affected" }]
+        }
+      ]
+    }
+  ]
+}
