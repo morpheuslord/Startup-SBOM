@@ -71,6 +71,19 @@ SECRET_HEADER_HOSTS: Mapping[str, frozenset[str]] = {
 # X-Api-Key).  They may only go to that client's user origin, never to a public host.
 USER_SECRET_HEADERS = frozenset({"x-api-key"})
 
+# The optional ``scan --sign`` path talks to Sigstore's public-good instance through
+# sigstore-python's own HTTP stack, not through HttpClient.  The hosts are listed here so
+# every host the tool can contact is named in one place (SECURITY.md item 6).
+SIGSTORE_HOSTS = frozenset(
+    {
+        "tuf-repo-cdn.sigstore.dev",
+        "fulcio.sigstore.dev",
+        "rekor.sigstore.dev",
+        "timestamp.sigstore.dev",
+        "oauth2.sigstore.dev",
+    }
+)
+
 # Environment variable -> (bound host, header name, value template).
 _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
     ("GITHUB_TOKEN", "api.github.com", "Authorization", "Bearer {}"),

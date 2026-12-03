@@ -10,6 +10,7 @@ import pytest
 from startup_sbom.errors import NetworkError
 from startup_sbom.net import (
     ALLOWED_HOSTS,
+    SIGSTORE_HOSTS,
     HttpClient,
     auth_headers,
     url_allowed,
@@ -236,3 +237,8 @@ def test_post_json_still_posts(tmp_path: Path) -> None:
         assert http.post_json("https://api.osv.dev/v1/querybatch", {}).json() == {"vulns": []}
     assert methods == ["POST"]
 
+
+def test_sigstore_hosts_are_not_in_the_http_allow_list() -> None:
+    # sigstore-python does its own I/O; the scan client must never reach these hosts
+    assert not SIGSTORE_HOSTS & ALLOWED_HOSTS
+    assert all(h.endswith(".sigstore.dev") for h in SIGSTORE_HOSTS)

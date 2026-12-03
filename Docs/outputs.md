@@ -32,6 +32,8 @@ Without `-o -`, a Rich console summary is printed as well (`report/console.py`);
 
 **DefectDojo** and **OCSF** describe each open vulnerability match as one finding whose id is the threat id (`threat-<sha(vuln|pkg)>`), so a finding keeps its identity across scans of the same input. DefectDojo additionally gets one finding per attack chain and per supply-chain finding; SSVC, KEV, reachability, threat and chain ids travel as tags. OCSF events are validated in the test suite against the official OCSF 1.10.0 schema.
 
+With `--sign` (optional extra `startup-sbom[sign]`), every SBOM and VEX file (`cyclonedx`, `spdx`, `openvex`, `cdx-vex`) gets a keyless Sigstore bundle next to it, `<file>.sigstore.json`; see [Integration](integration.md#signing-and-attesting-sboms).
+
 **Markdown** renders on GitHub, in PR comments and in Actions job summaries; Mermaid attack graphs render natively on GitHub. Every string from the scanned system is neutralised against Markdown/HTML injection, table pipes and `@`-mentions.
 
 **HTML** is a single file that works offline: the stylesheet and script are inlined and authorised by SHA-256 hashes under a `default-src 'none'` Content-Security-Policy, so the page makes no network requests and injected markup could not execute even if escaping failed. Tables render server-side (readable without JavaScript); the script adds sorting, filtering and an interactive SVG attack-graph / blast-radius view.

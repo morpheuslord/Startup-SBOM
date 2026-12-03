@@ -15,7 +15,7 @@ from typer.exceptions import TyperException
 
 from startup_sbom import __version__
 from startup_sbom.context import ScanOptions
-from startup_sbom.errors import StartupSBOMError, TargetError
+from startup_sbom.errors import OutputError, StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
 from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
 from startup_sbom.upload.cli import app as upload_app
@@ -183,6 +183,16 @@ def scan(
             ),
         ),
     ] = False,
+    sign: Annotated[
+        bool,
+        typer.Option(
+            "--sign",
+            help=(
+                "Sign each SBOM/VEX file keyless with Sigstore, writing <file>.sigstore.json "
+                "next to it (needs the 'sign' extra and an OIDC identity)."
+            ),
+        ),
+    ] = False,
     mode: Annotated[
         Mode,
         typer.Option(
@@ -265,6 +275,7 @@ def scan(
     """Scan a root filesystem, image or container."""
     from startup_sbom.pipeline import scan as run_scan
     from startup_sbom.report import FORMATS, RenderOptions, print_console, render, write_reports
+    from startup_sbom.report.sign import ReportSigner
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
     chosen = list(dict.fromkeys(formats or []))
@@ -305,6 +316,13 @@ def scan(
         raise typer.BadParameter(
             f"format(s) not available in this installation: {', '.join(missing)}"
         )
+    if sign:
+        try:
+            ReportSigner.preflight(
+                [f.value for f in chosen], offline=offline, to_stdout=output == "-"
+            )
+        except OutputError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--sign") from exc
     err = Console(stderr=True)
     if quiet or live is False:
         display = "none"
@@ -360,6 +378,8 @@ def scan(
             out_dir = Path(output or "startup-sbom-out")
             outputs = {f.value: out_dir / FORMATS[f.value].default_filename for f in chosen}
             written = write_reports(report, outputs, render_opts)
+            if sign:
+                written += ReportSigner().sign_reports(outputs)
             if not quiet:
                 for path in written:
                     err.print(f"wrote {path}", markup=False, highlight=False)

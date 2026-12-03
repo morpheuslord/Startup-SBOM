@@ -68,12 +68,19 @@ The scanned target (directory, archive, image or container) is **untrusted input
    `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`.
    Only package names/versions and vulnerability identifiers are sent, never file contents.
    The opt-in AI features talk to the LLM provider you configure instead (item 11).
-   One opt-in command reaches further, and only when you ask for it:
-   `startup-sbom upload dtrack --url URL` sends the SBOM (and VEX) you point it at to
-   that one Dependency-Track server. The URL must be `https://` (any port), TLS is
-   verified, and the origin is allowed for that command's client only, never for a
-   scan. The API key is read from `DTRACK_API_KEY` and sent only in the `X-Api-Key`
-   header to that origin.
+   Two opt-in commands reach further, and only when you ask for them:
+   - `startup-sbom upload dtrack --url URL` sends the SBOM (and VEX) you point it at to
+     that one Dependency-Track server. The URL must be `https://` (any port), TLS is
+     verified, and the origin is allowed for that command's client only, never for a
+     scan. The API key is read from `DTRACK_API_KEY` and sent only in the `X-Api-Key`
+     header to that origin.
+   - `scan --sign` (optional `sign` extra) signs the SBOM/VEX files keyless through
+     sigstore-python, which contacts Sigstore's public-good instance:
+     `tuf-repo-cdn.sigstore.dev`, `fulcio.sigstore.dev`, `rekor.sigstore.dev`,
+     `timestamp.sigstore.dev` and, for the interactive sign-in only,
+     `oauth2.sigstore.dev`. It sends the files' SHA-256 digests and your OIDC identity
+     token; the signing certificate and log entry, which record that identity, are
+     public. The bundle is written next to each file as `<file>.sigstore.json`.
 7. **Offline mode.** With `--offline` no socket is opened at all; data comes only from
    the local cache (populate it with `startup-sbom db update`, inspect it with
    `startup-sbom db status`). Missing data is reported as a coverage limitation, never as
