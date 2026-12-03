@@ -92,6 +92,44 @@ def test_whiteouts_and_opaque(make_tar_fs):
     assert fs.read_text("/opt/x/keep") == "k"
 
 
+def test_tar_file_anywhere_above_a_member_is_replaced_by_a_directory(make_tar_fs):
+    # found by fuzz/fuzz_tar.py: a file two levels up used to raise KeyError
+    fs = make_tar_fs({"/x": "file", "/x/y/z": "deep", "/d/f": "1", "/d/f/g": "2"})
+    assert fs.read_text("/x/y/z") == "deep"
+    assert fs.read_text("/d/f/g") == "2"
+    assert fs.is_dir("/x")
+    assert fs.is_dir("/d/f")
+    assert any("'/x' is not a directory" in w for w in fs.warnings)
+
+
+def test_tar_deep_member_path_is_indexed_and_whited_out_without_recursion(make_tar_fs):
+    # found by fuzz/fuzz_tar.py: 1200 levels used to overflow the recursion limit
+    deep = "/" + "a/" * 1500 + "f"
+    fs = make_tar_fs({deep: "x"})
+    assert fs.read_text(deep) == "x"
+    assert len(fs) == 1 + 1500 + 1  # root, every level, the file
+    gone = make_tar_fs({deep: "x"}, {"/a": Whiteout(), "/keep": "k"})
+    assert gone.listdir("/") == ["keep"]
+    assert len(gone) == 2
+
+
+def test_tar_overlong_member_path_is_rejected(make_tar_fs):
+    fs = make_tar_fs({"/" + "b/" * 2100 + "f": "x", "/ok": "y"})
+    assert fs.listdir("/") == ["ok"]
+    assert any("rejected member with a 4201-character path" in w for w in fs.warnings)
+
+
+def test_tar_bare_whiteout_never_deletes_the_root(make_tar_fs):
+    # found by fuzz/fuzz_tar.py: a member named ".wh." deleted "/" and then recursed forever
+    fs = make_tar_fs(
+        {"/etc/os-release": "ID=x\n"},
+        {"/": Whiteout(), "/etc/": Whiteout(), "/opt/a": "1"},
+    )
+    assert fs.listdir("/") == ["etc", "opt"]
+    assert fs.read_text("/etc/os-release") == "ID=x\n"
+    assert fs.is_dir("/")
+
+
 def test_setuid_and_caps_preserved_in_tar(make_tar_fs):
     caps = bytes.fromhex("0000000200200000000000000000000000000000")
     fs = make_tar_fs(

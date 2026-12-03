@@ -25,6 +25,9 @@ from startup_sbom.rootfs.base import FileStat, RootFS, split_posix
 
 WH_PREFIX = ".wh."
 WH_OPAQUE = ".wh..wh..opq"
+#: Linux PATH_MAX. Longer member names never come from a real image, and each
+#: path level becomes an index entry, so they are rejected rather than indexed.
+MAX_MEMBER_PATH = 4096
 
 _TYPE_BITS = {
     tarfile.REGTYPE: st_mod.S_IFREG,
@@ -169,23 +172,30 @@ class LayeredTarRootFS(RootFS):
 
     # -- index maintenance ----------------------------------------------------
     def _delete_subtree(self, p: str) -> None:
-        e = self._entries.pop(p, None)
-        if e is None:
+        """Drop ``p`` and everything under it. The root itself is never dropped."""
+        if p == "/" or p not in self._entries:
             return
-        if st_mod.S_ISDIR(e.mode):
-            for child in list(self._children.pop(p, ())):
-                self._delete_subtree(posixpath.join(p, child))
-        parent = posixpath.dirname(p)
-        self._children.get(parent, set()).discard(posixpath.basename(p))
+        self._children.get(posixpath.dirname(p), set()).discard(posixpath.basename(p))
+        stack = [p]  # iterative: a hostile layer can nest thousands of levels deep
+        while stack:
+            cur = stack.pop()
+            e = self._entries.pop(cur, None)
+            if e is not None and st_mod.S_ISDIR(e.mode):
+                stack.extend(posixpath.join(cur, c) for c in self._children.pop(cur, ()))
 
     def _ensure_dir(self, p: str, layer: int) -> None:
-        if p in self._entries:
-            return
-        parent = posixpath.dirname(p)
-        self._ensure_dir(parent, layer)
-        self._entries[p] = _Entry(st_mod.S_IFDIR | 0o755, layer=layer)
-        self._children[p] = set()
-        self._children[parent].add(posixpath.basename(p))
+        """``mkdir -p`` in the index; a non-directory in the way is replaced by a directory."""
+        missing: list[str] = []
+        while (e := self._entries.get(p)) is None or not st_mod.S_ISDIR(e.mode):
+            if e is not None:
+                self.warnings.append(f"layer {layer}: {p!r} is not a directory, replaced by one")
+                self._delete_subtree(p)
+            missing.append(p)
+            p = posixpath.dirname(p)  # ends at "/", which is always a directory
+        for d in reversed(missing):
+            self._entries[d] = _Entry(st_mod.S_IFDIR | 0o755, layer=layer)
+            self._children[d] = set()
+            self._children[posixpath.dirname(d)].add(posixpath.basename(d))
 
     def _canon_dir(self, parts: list[str]) -> str:
         lex = "/" + "/".join(parts)
@@ -195,6 +205,11 @@ class LayeredTarRootFS(RootFS):
         return self.resolve(lex, follow_final=True, strict=False)
 
     def _place(self, raw_name: str, layer: int) -> str | None:
+        if len(raw_name) > MAX_MEMBER_PATH:
+            self.warnings.append(
+                f"layer {layer}: rejected member with a {len(raw_name)}-character path"
+            )
+            return None
         parts = split_posix(raw_name)
         if not parts:
             return "/"
@@ -202,10 +217,6 @@ class LayeredTarRootFS(RootFS):
             self.warnings.append(f"layer {layer}: rejected member with '..': {raw_name!r}")
             return None
         parent = self._canon_dir(parts[:-1])
-        pst = self._lstat_raw(parent)
-        if pst is not None and not pst.is_dir:
-            self.warnings.append(f"layer {layer}: parent of {raw_name!r} is not a directory")
-            self._delete_subtree(parent)
         self._ensure_dir(parent, layer)
         return posixpath.join(parent, parts[-1])
 
