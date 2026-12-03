@@ -132,7 +132,7 @@ ban-relative-imports = "all"
 python_version = "3.11"
 strict = true
 warn_unreachable = true
-files = ["src"]
+files = ["src", "bench"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]

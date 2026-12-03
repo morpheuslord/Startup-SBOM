@@ -1,0 +1,114 @@
+name: Benchmark
+
+# Monthly public benchmark (bench/, Docs/design/benchmark.md): re-resolves the
+# pinned image digests, runs Startup-SBOM, Trivy and Grype on the same day,
+# renders Docs/benchmark.md and opens a pull request with the results. Merging
+# that pull request publishes the page through the docs job in ci.yml, so every
+# published number has been reviewed first.
+
+on:
+  schedule:
+    - cron: "17 3 2 * *" # 03:17 UTC on the 2nd of each month
+  workflow_dispatch:
+    inputs:
+      images:
+        description: "Image names from bench/pins.json, space separated (empty: all)"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.0"
+  PYTHONUTF8: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    name: run the benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --locked --no-dev
+      - name: Scratch space on the larger /mnt disk
+        run: |
+          sudo mkdir -p /mnt/bench
+          sudo chown "$(id -u):$(id -g)" /mnt/bench
+      - name: Pin every image tag to the digest it points at today
+        run: uv run --locked --no-dev python -m bench pin
+      - name: Run Startup-SBOM, Trivy and Grype on the pinned images
+        env:
+          IMAGES: ${{ inputs.images }}
+        run: |
+          set -euo pipefail
+          args=()
+          for name in $IMAGES; do args+=(--image "$name"); done
+          uv run --locked --no-dev python -m bench run --work-dir /mnt/bench "${args[@]}"
+      - name: Render Docs/benchmark.md
+        run: uv run --locked --no-dev python -m bench render
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: |
+            bench/pins.json
+            bench/results/
+            Docs/benchmark.md
+          if-no-files-found: error
+
+  publish:
+    # Only the canonical repository opens result pull requests; forks keep the artifact.
+    name: open the results pull request
+    needs: [run]
+    if: github.repository == 'morpheuslord/Startup-SBOM'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the results branch
+      pull-requests: write # open the results pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-results
+          path: .
+      - name: Commit the results to a branch and open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          day="$(date -u +%Y-%m-%d)"
+          branch="bench/results-${day}-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add bench/pins.json bench/results Docs/benchmark.md
+          if git diff --cached --quiet; then
+            echo "::notice::the benchmark produced no changes"
+            exit 0
+          fi
+          git commit -m "docs(bench): benchmark results for ${day}"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${auth}" \
+            push origin "HEAD:refs/heads/${branch}"
+          gh pr create --repo "$REPOSITORY" --base main --head "$branch" \
+            --title "docs(bench): benchmark results for ${day}" \
+            --body "Monthly benchmark run ${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}. Review the numbers, add bench/results/${day}/notes.md and labels in fp-labels.csv if wanted, re-render with \`python -m bench render\`, then merge to publish Docs/benchmark.md."
