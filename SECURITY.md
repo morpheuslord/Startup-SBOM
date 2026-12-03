@@ -152,6 +152,11 @@ The scanned target (directory, archive, image or container) is **untrusted input
     (containers) are counted but not compared. Process names and paths from `/proc`
     are untrusted text: they are sanitised, and they can only add `loaded_in_memory`
     evidence and `stale_library` findings, never mark a vulnerability `not_affected`.
+13. **Enrich input.** The SBOM given to `enrich --sbom` (or `scan --sbom`) is a host
+    file you name and is treated as untrusted: only a regular file of at most 256 MiB is
+    read, it is parsed as JSON only (no XML), nothing it references (URLs, BOM-Links,
+    external references) is fetched, and malformed purls, serial numbers and hashes are
+    dropped before parsing. It adds no network host, subprocess or write location.
 
 ### What it does not protect against
 

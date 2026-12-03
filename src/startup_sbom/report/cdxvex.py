@@ -70,7 +70,7 @@ def analysis(verdict: VexVerdict, status: VulnStatus) -> VulnerabilityAnalysis:
 
 def build_vex_bom(report: Report, options: RenderOptions) -> Bom:
     """Build the standalone CycloneDX VEX document."""
-    serial = sbom_serial(report)
+    serial = sbom_serial(report, options)
     tool = Component(
         type=ComponentType.APPLICATION,
         name="startup-sbom",
@@ -96,8 +96,10 @@ def build_vex_bom(report: Report, options: RenderOptions) -> Bom:
     )
     refs = package_refs(report)
     threats = threats_by_vuln(report)
+    overlay = options.overlay
     for v, verdict in assessments(report, options):
-        target = bom_link(serial, refs.get(v.package, os_ref(report)))
+        ref = refs.get(v.package, os_ref(report))
+        target = bom_link(serial, overlay.ref_for(report, ref) if overlay is not None else ref)
         vex.vulnerabilities.add(
             vulnerability_entry(
                 v,
