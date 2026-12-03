@@ -2,6 +2,7 @@
 
 Draft answers for the [OpenSSF Best Practices](https://www.bestpractices.dev) self-certification form. The maintainer submits the form while signed in with GitHub; this page gives the answer and the evidence for each question so the form can be filled in from it directly.
 
+* Project entry: <https://www.bestpractices.dev/projects/17430>.
 * Criteria text: <https://www.bestpractices.dev/en/criteria/0> (Passing), read on 2026-12-03. The criteria change over time, so compare the ids below with the form before submitting.
 * All links point at the `main` branch of <https://github.com/morpheuslord/Startup-SBOM>.
 * Fuzzing (`fuzz/`, `.clusterfuzzlite/`, the ClusterFuzzLite workflows), the Scorecard workflow and the signed release assets (`.provenance.sigstore.json`, `.intoto.jsonl`) ship in 2.0.7. Answers that cite them are only true once 2.0.7 is merged and released.
