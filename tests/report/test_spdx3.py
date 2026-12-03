@@ -152,6 +152,15 @@ def test_os_root_and_inventory(report: Report) -> None:
     assert len(contains) == 1
     assert contains[0]["from"] == root["spdxId"]
     assert set(contains[0]["to"]) == {p["spdxId"] for p in pkgs}
+    # static analysis cannot prove an inventory or dependency list complete: say so
+    edges = [
+        r for r in _of(doc, "Relationship") if r["relationshipType"] in ("contains", "dependsOn")
+    ]
+    assert {r["completeness"] for r in edges} == {"noAssertion"}
+    describes = [r for r in _of(doc, "Relationship") if r["relationshipType"] == "describes"]
+    assert [(r["from"], r["to"]) for r in describes] == [
+        (_of(doc, "software_Sbom")[0]["spdxId"], [root["spdxId"]])
+    ]
     sudo = next(p for p in pkgs if p["software_packageUrl"] == SUDO)
     assert sudo["externalIdentifier"] == [
         {

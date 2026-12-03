@@ -19,6 +19,8 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `mermaid` | `attack-graph.mmd` | Mermaid attack / blast-radius graph |
 | `pdf` | `report.pdf` | Typst-rendered PDF (optional extra `startup-sbom[pdf]`) |
 
+With `--profile ntia|cisa|bsi-tr-03183|cra`, the SBOMs are also checked against that minimum-elements list and `conformance.json` plus `conformance.md` are written; see [Compliance profiles](compliance.md).
+
 Without `-o -`, a Rich console summary is printed as well (`report/console.py`); suppress it with `--quiet`. All files are written atomically. Two streams sit beside the report rather than in it: the `--journal` JSON-lines file of stages, raw operations and digests, and the live analyst's notes printed after the console summary — see [Live Scanning](live-scanning.md).
 
 **CycloneDX** follows what Trivy, Syft/Grype and Dependency-Track consume: exactly one `operating-system` component with dependency edges to every package, purls as bom-refs, services as CycloneDX services with endpoints, and vulnerabilities carrying CVSS ratings, CWEs and EPSS/KEV properties. Threats and attack chains stay in the native report, linked through a `threat-model` external reference.

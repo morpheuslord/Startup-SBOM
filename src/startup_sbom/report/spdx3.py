@@ -45,6 +45,9 @@ SPEC_VERSION = "3.0.1"
 CREATION_INFO = "_:creationinfo"
 PROFILES = ["core", "software", "simpleLicensing", "security"]
 KEV_CATALOG = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+#: Static analysis cannot prove an inventory or a dependency list complete (unmanaged
+#: files, dropped alternatives), so contains / dependsOn edges say so explicitly.
+NO_ASSERTION = "noAssertion"
 
 #: Targets read from a running system: their SBOM is ``deployed``, every other one is
 #: ``analyzed`` (built by inspecting an artifact after its build).
@@ -205,7 +208,9 @@ class Spdx3Builder:
             software_primaryPurpose="container",
             verifiedUsing=verified,
         )
-        self.relationship(container_id, container_id, "contains", [os_id])
+        self.relationship(
+            container_id, container_id, "contains", [os_id], completeness=NO_ASSERTION
+        )
         return container_id
 
     def _package(self, pkg: Package, ref: str) -> str:
@@ -247,11 +252,12 @@ class Spdx3Builder:
             ids.setdefault(pkg.id, pid)
             contained.append(pid)
         if contained:
-            self.relationship(os_root, os_root, "contains", contained)
+            self.relationship(os_root, os_root, "contains", contained, completeness=NO_ASSERTION)
         for ref, deps in self.inventory.depends:
             if deps:
                 src = self.iri("Package", ref)
-                self.relationship(src, src, "dependsOn", [self.iri("Package", d) for d in deps])
+                targets = [self.iri("Package", d) for d in deps]
+                self.relationship(src, src, "dependsOn", targets, completeness=NO_ASSERTION)
         return ids
 
     # ------------------------------------------------------------------ security
@@ -373,6 +379,10 @@ class Spdx3Builder:
         os_root = self.iri("OperatingSystem", self.inventory.label)
         ids = self._inventory(os_root)
         self._security(ids, os_root)
+        sbom_id = self.iri("Sbom", md.scan_id)
+        # rootElement already names the root; the explicit edge is what SPDX 2-style
+        # consumers (sbomqs, for one) look for to find the primary component
+        self.relationship(sbom_id, sbom_id, "describes", [root])
 
         members = list(self._graph)
         name = f"startup-sbom {self.inventory.label}"
@@ -385,7 +395,7 @@ class Spdx3Builder:
             comment += f" Known coverage limits: {limitations}"
         sbom = self.add(
             "software_Sbom",
-            self.iri("Sbom", md.scan_id),
+            sbom_id,
             name=name,
             software_sbomType=[sbom_type(self.report)],
             profileConformance=PROFILES,
