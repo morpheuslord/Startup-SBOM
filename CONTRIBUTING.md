@@ -3,7 +3,27 @@
 Thanks for your interest in Startup-SBOM. Bug reports, new package-database or
 init-system support, better threat rules and documentation fixes are all welcome.
 Please read the [Code of Conduct](CODE_OF_CONDUCT.md) and, for anything
-security-sensitive, [SECURITY.md](SECURITY.md) before you start.
+security-sensitive, [SECURITY.md](SECURITY.md) before you start. How the project is run
+and who maintains it is described in [GOVERNANCE.md](GOVERNANCE.md) and
+[MAINTAINERS.md](MAINTAINERS.md); what stays stable between releases is in the
+[support policy](Docs/support.md).
+
+## Reporting bugs
+
+Bugs are reported in [GitHub Issues](https://github.com/morpheuslord/Startup-SBOM/issues)
+using the bug report template. Please include the version (`startup-sbom version`), how you
+installed it, the target type (`dir:`, `tar:`, `docker-archive:`, ...), the command you ran
+and what you expected. A small crafted rootfs or archive that reproduces the problem helps
+most; please do not attach real system images that may contain secrets. Feature requests
+use the feature request template; open-ended questions go to
+[Discussions](https://github.com/morpheuslord/Startup-SBOM/discussions).
+
+Every new issue gets a first response from a maintainer, normally within a week: a
+question, a label, a fix, or an explanation of why it will not be changed. Issues stay
+public and searchable after they are closed.
+
+Security problems are the exception: report them privately as described in
+[SECURITY.md](SECURITY.md), never in a public issue.
 
 ## Development setup
 
@@ -86,6 +106,10 @@ instead of opening a public issue.
 
 ## Tests
 
+- **Test policy:** new functionality must come with tests in `tests/`, in the folder for the
+  subsystem it touches. A pull request that adds behaviour without tests is not merged
+  until the tests are there. Cover the good path, bad input, expected errors and odd edge
+  cases, not only the happy path.
 - Every bug fix comes with a regression test; every new parser comes with fixtures that
   cover malformed input (truncated files, non-UTF-8, huge values, symlink loops).
 - Build fixture filesystems in `tmp_path` with `tests/fsbuilder.py`; do not commit dumps
@@ -98,7 +122,8 @@ instead of opening a public issue.
 ## Pull requests
 
 1. Fork, create a topic branch from `main`, and keep the change focused.
-2. Make sure `uv run pre-commit run --all-files` and `uv run pytest -m "not network"` pass.
+2. Add tests in `tests/` for the new behaviour (see [Tests](#tests)), then make sure
+   `uv run pre-commit run --all-files` and `uv run pytest -m "not network"` pass.
 3. Add an entry under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) for user-visible
    changes.
 4. Fill in the pull request template, including the security-model checklist.
