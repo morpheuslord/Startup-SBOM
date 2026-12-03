@@ -51,6 +51,7 @@ class Format(StrEnum):
     json = "json"
     cyclonedx = "cyclonedx"
     spdx = "spdx"
+    spdx3 = "spdx3"
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
@@ -83,6 +84,13 @@ class CdxSpec(StrEnum):
     v15 = "1.5"
     v16 = "1.6"
     v17 = "1.7"
+
+
+class ConformanceProfile(StrEnum):
+    ntia = "ntia"
+    cisa = "cisa"
+    bsi = "bsi-tr-03183"
+    cra = "cra"
 
 
 def _cache_dir() -> Path | None:
@@ -289,6 +297,23 @@ def scan(
             dir_okay=False,
         ),
     ] = None,
+    profiles: Annotated[
+        list[ConformanceProfile] | None,
+        typer.Option(
+            "--profile",
+            help=(
+                "Check the SBOM(s) against a conformance profile and write conformance.json "
+                "and conformance.md (repeatable)."
+            ),
+        ),
+    ] = None,
+    profile_strict: Annotated[
+        bool,
+        typer.Option(
+            "--profile-strict",
+            help="Exit 1 when a MUST requirement that an analysed SBOM could meet is not met.",
+        ),
+    ] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
     debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
@@ -304,6 +329,10 @@ def scan(
         raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
     if output == "-" and chosen[0] is Format.fixes:
         raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
+    if profile_strict and not profiles:
+        raise typer.BadParameter("--profile-strict needs --profile", param_hint="--profile-strict")
+    if profiles and output == "-":
+        raise typer.BadParameter("--profile writes files; use -o DIR", param_hint="--profile")
 
     vuln_sources = tuple(
         s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none"
@@ -413,7 +442,21 @@ def scan(
                 for path in written:
                     err.print(f"wrote {path}", markup=False, highlight=False)
 
-    if policy_violated(report, fail_on):
+    conformance_failed = False
+    if profiles:
+        from startup_sbom.conformance import evaluate
+
+        result = evaluate(
+            report, [p.value for p in profiles], [f.value for f in chosen], render_opts
+        )
+        lines = [f"wrote {p}" for p in result.write(Path(output or "startup-sbom-out"))]
+        conformance_failed = profile_strict and bool(result.strict_failures)
+        if not quiet:
+            lines += result.failure_lines() if profile_strict else []
+            for line in lines:
+                err.print(line, markup=False, highlight=False)
+
+    if policy_violated(report, fail_on) or conformance_failed:
         raise typer.Exit(EXIT_POLICY)
 
 

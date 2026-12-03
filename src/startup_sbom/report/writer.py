@@ -29,6 +29,7 @@ from startup_sbom.report.native import RenderOptions, render_native
 from startup_sbom.report.openvex import render_openvex
 from startup_sbom.report.sarif import render_sarif
 from startup_sbom.report.spdx import render_spdx
+from startup_sbom.report.spdx3 import render_spdx3
 
 # Reports describe a system's vulnerabilities, so they are written owner-only;
 # loosen the mode after writing if a report is meant to be shared.
@@ -88,6 +89,7 @@ FORMATS: dict[str, FormatSpec] = {
         FormatSpec("json", "report.json", render_native, "native report (all analysis)"),
         FormatSpec("cyclonedx", "sbom.cdx.json", render_cyclonedx, "CycloneDX SBOM"),
         FormatSpec("spdx", "sbom.spdx.json", render_spdx, "SPDX 2.3 SBOM"),
+        FormatSpec("spdx3", "sbom.spdx3.json", render_spdx3, "SPDX 3.0.1 SBOM (JSON-LD)"),
         FormatSpec("sarif", "results.sarif", render_sarif, "SARIF 2.1.0 (code scanning)"),
         FormatSpec("openvex", "vex.openvex.json", render_openvex, "OpenVEX 0.2.0"),
         FormatSpec("cdx-vex", "vex.cdx.json", render_cdx_vex, "CycloneDX VEX"),

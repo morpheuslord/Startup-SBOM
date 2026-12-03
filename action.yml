@@ -24,7 +24,7 @@ inputs:
     description: "Scan target: dir:PATH, tar:FILE, docker-archive:FILE, oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME, host:, or an existing path."
     required: true
   formats:
-    description: "Comma-separated output formats: json, cyclonedx, spdx, sarif, openvex, cdx-vex, markdown, html, dot, mermaid."
+    description: "Comma-separated output formats: json, cyclonedx, spdx, spdx3, sarif, openvex, cdx-vex, markdown, html, dot, mermaid."
     required: false
     default: "sarif,cyclonedx,json"
   output-dir:

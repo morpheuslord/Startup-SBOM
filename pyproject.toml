@@ -77,6 +77,8 @@ test = [
   "respx>=0.23",
   "jsonschema>=4.23",
   "cyclonedx-python-lib[json-validation]>=11,<12",
+  "spdx3-validate>=0.0.7",
+  "spdx-python-model>=0.0.6",
 ]
 lint = ["ruff>=0.17", "mypy>=2.4"]
 docs = ["mkdocs-material>=9.6,<10"]
