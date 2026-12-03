@@ -26,7 +26,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from functools import cmp_to_key
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from packageurl import PackageURL
@@ -63,6 +63,9 @@ from startup_sbom.vulns.versions import (
     sort_versions,
     strip_derivative_suffix,
 )
+
+if TYPE_CHECKING:
+    from startup_sbom.vulns.osvmirror import OsvMirror
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +141,7 @@ def ecosystem_matches(requested: str, actual: str) -> bool:
     return False
 
 
-def _norm_name(ecosystem: str, name: str) -> str:
+def norm_name(ecosystem: str, name: str) -> str:
     if ecosystem == "PyPI":
         return re.sub(r"[-_.]+", "-", name).lower()
     return name
@@ -315,7 +318,7 @@ def language_name(pkg: Package) -> str:
     """OSV package name of a language package."""
     purl = _purl(pkg)
     if pkg.type == PackageType.PYPI:
-        return _norm_name("PyPI", pkg.name)
+        return norm_name("PyPI", pkg.name)
     if pkg.type == PackageType.MAVEN:
         if ":" in pkg.name:
             return pkg.name
@@ -442,6 +445,16 @@ class OsvSource(VulnerabilitySource):
     def __init__(self, http: HttpClient, *, max_workers: int = 8) -> None:
         self.http = http
         self.max_workers = max(1, max_workers)
+        self._mirror: OsvMirror | None = None
+
+    @property
+    def mirror(self) -> OsvMirror:
+        """The bulk-export mirror consulted offline (see :mod:`startup_sbom.vulns.osvmirror`)."""
+        if self._mirror is None:
+            from startup_sbom.vulns.osvmirror import OsvMirror
+
+            self._mirror = OsvMirror(self.http)
+        return self._mirror
 
     def applicable(self, ctx: ScanContext, packages: list[Package]) -> list[Package]:
         return [
@@ -494,9 +507,12 @@ class OsvSource(VulnerabilitySource):
         self, ctx: ScanContext, queries: list[OsvQuery]
     ) -> tuple[dict[OsvQuery, list[tuple[str, str]]], list[OsvQuery]]:
         """Resolve queries to ``(id, modified)`` lists; returns ``(hits, unanswered)``."""
-        hits: dict[OsvQuery, list[tuple[str, str]]] = {}
+        # offline, a cached bulk export is fresher and complete, so it wins over old answers
+        hits = self.mirror.query(queries) if self.http.offline else {}
         todo: list[OsvQuery] = []
         for q in queries:
+            if q in hits:
+                continue
             cached = self.http.cache_get_json("osv-query", q.cache_key, QUERY_TTL)
             refs = _refs(cached)
             if refs is None:
@@ -575,6 +591,8 @@ class OsvSource(VulnerabilitySource):
         return records, sorted(failed)
 
     def _fetch_record(self, vid: str, modified: str) -> dict[str, Any]:
+        if self.http.offline and (record := self.mirror.record(vid)) is not None:
+            return record
         url = f"{OSV_API}/v1/vulns/{quote(vid, safe=':')}"
         resp = self.http.get(url, ttl=VULN_TTL, cache_key=f"osv-vuln:{vid}@{modified}")
         data = resp.json()
@@ -589,13 +607,13 @@ class OsvSource(VulnerabilitySource):
         """Turn one matched record into per-CVE fragments for ``target.package``."""
         pkg = target.package
         ptype = ecosystem_package_type(target.requested) or pkg.type
-        qname = _norm_name(q.ecosystem, q.name)
+        qname = norm_name(q.ecosystem, q.name)
         entries = [
             e
             for e in record.get("affected") or []
             if isinstance(e, Mapping)
             and isinstance(e.get("package"), Mapping)
-            and _norm_name(q.ecosystem, str(e["package"].get("name", ""))) == qname
+            and norm_name(q.ecosystem, str(e["package"].get("name", ""))) == qname
             and ecosystem_matches(target.requested, str(e["package"].get("ecosystem", "")))
         ]
         confidence = Confidence.HIGH

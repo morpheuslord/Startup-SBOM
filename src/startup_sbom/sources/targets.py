@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 from startup_sbom.errors import RootFSError, TargetError
 from startup_sbom.models import ContainerInfo, TargetInfo
+from startup_sbom.net import TlsTrust
 from startup_sbom.rootfs import DirectoryRootFS, RootFS
 from startup_sbom.sources.archive import (
     DEFAULT_MAX_ENTRIES,
@@ -246,6 +247,7 @@ def open_target(
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_entries: int = DEFAULT_MAX_ENTRIES,
     offline: bool = False,
+    tls: TlsTrust | None = None,
 ) -> AcquiredTarget:
     """Acquire a target as a read-only :class:`RootFS` plus out-of-band metadata.
 
@@ -253,7 +255,8 @@ def open_target(
     arch>).  ``max_bytes`` caps engine output, downloads, decompressed data and total
     layer size; ``max_entries`` caps archive/VFS entries.  Temp files live in one
     private ``mkdtemp`` directory removed by :meth:`AcquiredTarget.close` (and on
-    errors).  ``offline`` refuses targets that need the network (``registry:``).
+    errors).  ``offline`` refuses targets that need the network (``registry:``);
+    ``tls`` is the CA trust for that network access (``--ca-bundle`` / ``--system-trust``).
     """
     ts = validate_spec(spec) if isinstance(spec, TargetSpec) else parse_target(spec)
     if offline and ts.scheme == REGISTRY:
@@ -276,7 +279,7 @@ def open_target(
 
     ws = Workspace(max_bytes=max_bytes)
     try:
-        opened = _open_in_workspace(ts, ws, reference, plat, max_entries)
+        opened = _open_in_workspace(ts, ws, reference, plat, max_entries, tls)
     except BaseException:
         ws.close()
         raise
@@ -284,7 +287,12 @@ def open_target(
 
 
 def _open_in_workspace(
-    ts: TargetSpec, ws: Workspace, reference: str, plat: Platform | None, max_entries: int
+    ts: TargetSpec,
+    ws: Workspace,
+    reference: str,
+    plat: Platform | None,
+    max_entries: int,
+    tls: TlsTrust | None = None,
 ) -> Opened:
     if ts.scheme == ROOTFS_TAR:
         return open_rootfs_tar(ts.reference, ws, reference=reference, max_entries=max_entries)
@@ -303,7 +311,7 @@ def _open_in_workspace(
         )
     if ts.scheme == REGISTRY:
         return open_registry(
-            ts.reference, ws, reference=reference, platform=plat, max_entries=max_entries
+            ts.reference, ws, reference=reference, platform=plat, max_entries=max_entries, tls=tls
         )
     if ts.scheme in ENGINE_SCHEMES:
         if sys.platform == "win32" and ts.scheme.startswith("nerdctl"):

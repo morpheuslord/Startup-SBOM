@@ -9,12 +9,9 @@ name: Benchmark
 on:
   schedule:
     - cron: "17 3 2 * *" # 03:17 UTC on the 2nd of each month
+  # No inputs: published numbers always come from the full pinned image set. For a
+  # partial run, use `python -m bench run --image NAME` locally.
   workflow_dispatch:
-    inputs:
-      images:
-        description: "Image names from bench/pins.json, space separated (empty: all)"
-        required: false
-        default: ""
 
 permissions: {}
 
@@ -52,13 +49,7 @@ jobs:
       - name: Pin every image tag to the digest it points at today
         run: uv run --locked --no-dev python -m bench pin
       - name: Run Startup-SBOM, Trivy and Grype on the pinned images
-        env:
-          IMAGES: ${{ inputs.images }}
-        run: |
-          set -euo pipefail
-          args=()
-          for name in $IMAGES; do args+=(--image "$name"); done
-          uv run --locked --no-dev python -m bench run --work-dir /mnt/bench "${args[@]}"
+        run: uv run --locked --no-dev python -m bench run --work-dir /mnt/bench
       - name: Render Docs/benchmark.md
         run: uv run --locked --no-dev python -m bench render
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

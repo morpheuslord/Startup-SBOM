@@ -196,5 +196,5 @@ class CredentialStore:
         user, secret = _usable(data.get("Username")), _usable(data.get("Secret"))
         if user is None or secret is None:
             return None
-        log.debug("registry credentials for %s from %s", server, program)
+        log.debug("registry login for %s found through %s", server, program)
         return Credentials(user, secret, identity=user == "<token>", source=program)

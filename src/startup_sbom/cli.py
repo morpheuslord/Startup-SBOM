@@ -14,16 +14,19 @@ from rich.console import Console
 from typer.exceptions import TyperException
 
 from startup_sbom import __version__
+from startup_sbom.ai.redact import RedactMode
 from startup_sbom.context import ScanOptions
 from startup_sbom.errors import InputError, OutputError, StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
 from startup_sbom.models import Report
+from startup_sbom.netcli import app as net_app
 from startup_sbom.policy.cli import ExceptionsOpt, PolicyOpt, PolicyRun
 from startup_sbom.policy.gate import FailOn, Gate
 from startup_sbom.upload.cli import app as upload_app
 
 if TYPE_CHECKING:
     from startup_sbom.enrich import Enrichment
+    from startup_sbom.net import TlsTrust
     from startup_sbom.report import RenderOptions
 
 log = logging.getLogger("startup_sbom")
@@ -50,6 +53,7 @@ app = typer.Typer(
 db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV, vendor VEX).")
 app.add_typer(db_app, name="db")
 app.add_typer(upload_app, name="upload")
+app.add_typer(net_app, name="net")
 
 
 class Format(StrEnum):
@@ -93,6 +97,37 @@ class ConformanceProfile(StrEnum):
 def _cache_dir() -> Path | None:
     value = os.environ.get("STARTUP_SBOM_CACHE_DIR")
     return Path(value) if value else None
+
+
+CaBundleOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--ca-bundle",
+        help="PEM file of CAs to trust for HTTPS (env STARTUP_SBOM_CA_BUNDLE).",
+        dir_okay=False,
+    ),
+]
+SystemTrustOpt = Annotated[
+    bool,
+    typer.Option(
+        "--system-trust",
+        help="Trust the OS certificate store (needs the 'system-trust' extra; "
+        "env STARTUP_SBOM_SYSTEM_TRUST=1).",
+    ),
+]
+
+
+def _tls(ca_bundle: Path | None, system_trust: bool) -> TlsTrust:
+    """TLS trust from the flags over the environment, checked before any work starts."""
+    from startup_sbom.errors import NetworkError
+    from startup_sbom.net import TlsTrust
+
+    trust = TlsTrust.from_env().override(ca_bundle=ca_bundle, system=system_trust)
+    try:
+        trust.ssl_context()
+    except NetworkError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--ca-bundle/--system-trust") from exc
+    return trust
 
 
 @app.command()
@@ -282,6 +317,16 @@ def scan(
         float,
         typer.Option("--ai-budget", min=0.0, help="Live analyst spending cap in USD."),
     ] = 0.10,
+    ai_redact: Annotated[
+        RedactMode | None,
+        typer.Option(
+            "--ai-redact",
+            help="Mask file paths, package identities or both before anything is sent "
+            "to the AI provider (--ai and --ai-live).",
+        ),
+    ] = None,
+    ca_bundle: CaBundleOpt = None,
+    system_trust: SystemTrustOpt = False,
     no_cvss_impact_gate: Annotated[
         bool,
         typer.Option(
@@ -372,6 +417,7 @@ def scan(
         mode=mode.value,
         cvss_impact_gate=not no_cvss_impact_gate,
         result_cache=result_cache,
+        tls=_tls(ca_bundle, system_trust),
     )
     err = Console(stderr=True)
     policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before the scan
@@ -392,6 +438,7 @@ def scan(
             ai_provider=ai_provider,
             ai_model=ai_model,
             ai_budget=ai_budget,
+            ai_redact=ai_redact,
             strict=debug,
             display=display,
         )
@@ -407,6 +454,7 @@ def scan(
             profile=ai_profile,
             audience=ai_audience,
             max_cost=ai_max_cost,
+            redact=ai_redact,
         )
 
     if enrichment is not None:
@@ -549,6 +597,8 @@ def rematch(
     ] = FailOn.none,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
+    ca_bundle: CaBundleOpt = None,
+    system_trust: SystemTrustOpt = False,
     debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
 ) -> None:
     """Re-check a stored report against current vulnerability data, without the target.
@@ -578,6 +628,7 @@ def rematch(
         vex_not_affected_unreachable=vex_unreachable_not_affected,
         prefetch_intel=prefetch_intel,
         cvss_impact_gate=not no_cvss_impact_gate,
+        tls=_tls(ca_bundle, system_trust),
     )
     err = Console(stderr=True)
     policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before any work
@@ -777,6 +828,7 @@ def _scan_with_dashboard(
     ai_budget: float,
     strict: bool,
     display: str = "auto",
+    ai_redact: RedactMode | None = None,
 ) -> tuple[Report, list[tuple[str, str]]]:
     """Run the scan behind the live dashboard, optionally narrated by the live analyst."""
     from startup_sbom.dashboard import ScanDashboard
@@ -795,6 +847,7 @@ def _scan_with_dashboard(
                 provider=ai_provider,
                 model=ai_model,
                 max_cost_usd=ai_budget,
+                redact=ai_redact,
             )
         except StartupSBOMError as exc:
             raise typer.BadParameter(str(exc), param_hint="--ai-live") from exc
@@ -840,6 +893,7 @@ def _ai_assessment(
     profile: str,
     audience: str,
     max_cost: float,
+    redact: RedactMode | None = None,
 ) -> None:
     """Run the post-scan AI assessment into ``report.ai``; a failure never sinks the scan."""
     from rich.text import Text
@@ -864,6 +918,7 @@ def _ai_assessment(
             audience=audience,
             max_cost_usd=max_cost if max_cost > 0 else None,
             stream=note,
+            redact=redact,
         )
     except StartupSBOMError as exc:
         message = f"AI assessment failed: {exc}"
@@ -892,6 +947,18 @@ def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
 
 @db_app.command("update")
 def db_update(
+    osv: Annotated[
+        str | None,
+        typer.Option(
+            "--osv",
+            help="Also mirror OSV bulk exports for offline scans: a comma list of base "
+            "ecosystems (Debian,PyPI,...), 'redistributable' or 'all'.",
+        ),
+    ] = None,
+    eol: Annotated[
+        bool, typer.Option("--eol", help="Also cache every endoflife.date product.")
+    ] = False,
+    arch: Annotated[bool, typer.Option("--arch", help="Also cache the Arch tracker.")] = False,
     vendor_vex: Annotated[
         bool,
         typer.Option(
@@ -899,15 +966,67 @@ def db_update(
             help="Also refresh the Red Hat / SUSE VEX indexes and cached VEX documents.",
         ),
     ] = True,
+    ca_bundle: CaBundleOpt = None,
+    system_trust: SystemTrustOpt = False,
 ) -> None:
-    """Download/refresh KEV, EPSS and vendor VEX feeds into the local cache."""
+    """Download/refresh KEV, EPSS and vendor VEX feeds (optionally OSV, EOL, Arch)."""
     from startup_sbom.net import HttpClient
     from startup_sbom.vulns import update_feeds
+    from startup_sbom.vulns.osvmirror import parse_selection
 
     configure_logging()
-    with HttpClient(cache_dir=_cache_dir()) as http:
-        for name, state in sorted(update_feeds(http, vendor_vex=vendor_vex).items()):
+    try:
+        ecosystems = parse_selection(osv) if osv else []
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--osv") from exc
+    trust = _tls(ca_bundle, system_trust)
+    with HttpClient(cache_dir=_cache_dir(), trust=trust) as http:
+        status = update_feeds(http, arch=arch, osv=ecosystems, eol=eol, vendor_vex=vendor_vex)
+        for name, state in sorted(status.items()):
             typer.echo(f"{name}: {state}")
+
+
+@db_app.command("export")
+def db_export(
+    bundle: Annotated[
+        Path,
+        typer.Option("--bundle", help="Bundle file to write (intel.tar.zst).", dir_okay=False),
+    ],
+) -> None:
+    """Pack the cache into an offline intel bundle for air-gapped machines."""
+    from startup_sbom.net import default_cache_dir
+    from startup_sbom.vulns.bundle import OfflineBundle
+
+    configure_logging()
+    manifest = OfflineBundle(_cache_dir() or default_cache_dir()).export(bundle)
+    typer.echo(f"wrote {bundle}: {len(manifest.files)} files, {manifest.total_bytes / 1e6:.1f} MB")
+    for source, count in sorted(manifest.sources.items()):
+        typer.echo(f"  {source}: {count} entries")
+
+
+@db_app.command("import")
+def db_import(
+    bundle: Annotated[
+        Path,
+        typer.Argument(help="Bundle made by `db export`.", exists=True, dir_okay=False),
+    ],
+    sha256: Annotated[
+        str | None,
+        typer.Option("--sha256", help="Refuse the bundle unless its SHA-256 matches."),
+    ] = None,
+) -> None:
+    """Verify an offline intel bundle and load it into the cache (no network needed)."""
+    from startup_sbom.net import default_cache_dir
+    from startup_sbom.vulns.bundle import OfflineBundle
+
+    configure_logging()
+    manifest = OfflineBundle(_cache_dir() or default_cache_dir()).import_bundle(
+        bundle, expect_sha256=sha256
+    )
+    typer.echo(
+        f"imported {len(manifest.files)} files ({manifest.total_bytes / 1e6:.1f} MB) "
+        f"from a bundle created {manifest.created or 'at an unknown time'}"
+    )
 
 
 @db_app.command("status")

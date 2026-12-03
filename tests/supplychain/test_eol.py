@@ -11,7 +11,7 @@ import pytest
 
 from startup_sbom.models import OSInfo
 from startup_sbom.net import HttpClient
-from startup_sbom.supplychain.eol import eol_key, lookup_eol
+from startup_sbom.supplychain.eol import eol_key, lookup_eol, products, update_products
 
 TODAY = date(2026, 10, 10)
 RELEASES = {
@@ -136,3 +136,65 @@ def test_rolling_needs_no_network(tmp_path: Path) -> None:
     assert info is not None
     assert info.cycle == "rolling"
     assert info.is_eol is False
+
+
+# --------------------------------------------------------------------------- db update --eol
+def _product_server(calls: list[str], body: object) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/v1/products/debian":
+            return httpx.Response(200, content=json.dumps(body))
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+DEBIAN_DOC = {
+    "result": {
+        "name": "debian",
+        "releases": [
+            {"name": "12", "isEol": False, "eolFrom": "2028-06-30", "isLts": False},
+            {"name": "11", "isEol": True, "eolFrom": "2026-08-31", "isLts": True},
+            "junk",
+        ],
+    }
+}
+
+
+def test_update_products_then_offline_lookup_of_any_release(tmp_path: Path) -> None:
+    calls: list[str] = []
+    http = HttpClient(cache_dir=tmp_path, retries=0, transport=_product_server(calls, DEBIAN_DOC))
+    status = update_products(http)
+    assert set(status) == set(products())
+    assert status["debian"] == "ok: 2 releases"
+    assert status["ubuntu"].startswith("error:")
+    assert sorted(calls) == sorted(f"/api/v1/products/{p}" for p in products())
+
+    offline = _client(tmp_path, offline=True)
+    deb12 = lookup_eol(OSInfo(id="debian", version_id="12.8"), offline, today=TODAY)
+    assert deb12 is not None
+    assert (deb12.cycle, deb12.is_eol) == ("12", False)
+    deb11 = lookup_eol(OSInfo(id="debian", version_id="11"), offline, today=TODAY)
+    assert deb11 is not None
+    assert (deb11.is_eol, deb11.lts) == (True, True)
+    assert lookup_eol(OSInfo(id="debian", version_id="99"), offline, today=TODAY) is None
+    assert lookup_eol(OSInfo(id="ubuntu", version_id="24.04"), offline, today=TODAY) is None
+
+
+@pytest.mark.parametrize(
+    "body", [[], {"result": None}, {"result": {"releases": "x"}}, {"result": {"releases": [1]}}]
+)
+def test_malformed_product_documents(tmp_path: Path, body: object) -> None:
+    http = HttpClient(cache_dir=tmp_path, retries=0, transport=_product_server([], body))
+    assert update_products(http)["debian"] == "ok: 0 releases"
+    offline = _client(tmp_path, offline=True)
+    assert lookup_eol(OSInfo(id="debian", version_id="12"), offline, today=TODAY) is None
+
+
+def test_per_release_cache_still_wins_offline(tmp_path: Path) -> None:
+    online = _client(tmp_path, _Server())
+    assert lookup_eol(OSInfo(id="debian", version_id="11"), online, today=TODAY) is not None
+    offline = _client(tmp_path, offline=True)
+    info = lookup_eol(OSInfo(id="debian", version_id="11"), offline, today=TODAY)
+    assert info is not None
+    assert info.eol_date == "2026-08-31"

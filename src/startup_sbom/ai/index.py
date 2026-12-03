@@ -14,6 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from startup_sbom.ai.redact import Redactor
 from startup_sbom.models import (
     AttackChain,
     AttackStep,
@@ -95,6 +96,8 @@ class ReportIndex:
     """Dicts by id over one :class:`Report` plus the id/number sets used for grounding."""
 
     report: Report
+    #: ``--ai-redact``: masks what leaves through :meth:`outbound`, unmasks incoming ids
+    redactor: Redactor | None = None
     threats: dict[str, Threat] = field(init=False, default_factory=dict)
     vulns: dict[str, list[Vulnerability]] = field(init=False, default_factory=dict)
     packages: dict[str, Package] = field(init=False, default_factory=dict)
@@ -154,7 +157,7 @@ class ReportIndex:
     # ------------------------------------------------------------------ id helpers
     def resolve(self, kind: str, ident: str) -> str | None:
         """The canonical id of ``ident`` (raw, sanitised or alias form) or ``None``."""
-        ident = ident.strip()
+        ident = self.inbound(ident).strip()
         if kind == "vulnerability":
             ident = ident.upper() if (kind, ident) not in self._alias else ident
         return self._alias.get((kind, ident)) or self._alias.get((kind, _key(ident)))
@@ -215,6 +218,14 @@ class ReportIndex:
             best = v.best_cvss
             return best.base_score if best else None
         return None
+
+    def outbound(self, payload: Any) -> Any:
+        """``payload`` as it may leave the machine (masked when redaction is on)."""
+        return self.redactor.data(payload) if self.redactor is not None else payload
+
+    def inbound(self, text: str) -> str:
+        """Model-supplied text with redaction tokens turned back into real values."""
+        return self.redactor.restore(text) if self.redactor is not None else text
 
     def _get(self, kind: str, ident: str, hint: str) -> str:
         resolved = self.resolve(kind, ident)
@@ -457,6 +468,7 @@ class ReportIndex:
 
     def lookup_package(self, query: str, *, limit: int = 20) -> dict[str, Any]:
         """Package detail by exact id, or a name search returning ids."""
+        query = self.inbound(query)
         pid = self.resolve("package", query)
         if pid is not None:
             p = self.packages[pid]
@@ -485,6 +497,7 @@ class ReportIndex:
 
     def lookup_service(self, query: str, *, limit: int = 20) -> dict[str, Any]:
         """Service detail by exact id, or a name search returning ids."""
+        query = self.inbound(query)
         sid = self.resolve("service", query)
         if sid is not None:
             s = self.services[sid]

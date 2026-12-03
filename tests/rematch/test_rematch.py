@@ -477,6 +477,7 @@ def test_every_scan_option_is_classified() -> None:
         "eol",
         "cache_dir",
         "http_timeout",
+        "tls",
         "vex_not_affected_unreachable",
         "cvss_impact_gate",
         "max_chains",

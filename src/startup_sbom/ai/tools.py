@@ -63,7 +63,7 @@ def untrusted(payload: Any, *, source: str, max_chars: int = MAX_TOOL_CHARS) -> 
 def _call(ctx: RunContext[AgentDeps], name: str, fn: Callable[[], Any], source: str) -> str:
     ctx.deps.note(f"tool {name}")
     try:
-        return untrusted(fn(), source=source)
+        return untrusted(ctx.deps.index.outbound(fn()), source=source)
     except UnknownIdError as exc:
         raise ModelRetry(str(exc)) from None
 

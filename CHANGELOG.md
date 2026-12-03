@@ -8,6 +8,106 @@ pre-releases, e.g. `2.1.0rc1`).
 The release workflow copies the section whose heading matches the pushed tag
 (`## [X.Y.Z]`) into the GitHub release notes.
 
+## [2.1.0] - 2026-12-03
+
+A large feature release aimed at enterprise use: bring-your-own SBOMs, VEX ingest,
+policy as code, diff and rematch for CI, registry and Kubernetes scanning, compliance
+outputs, a public benchmark, and supply-chain trust signals for the tool itself. All
+changes are backward compatible; the native report schema moves to 2.3 with only
+optional, additive fields.
+
+### Added
+
+- **Enrich mode:** `startup-sbom enrich --sbom IN.json TARGET` (also `scan --sbom`)
+  merges the scan's reachability, triggers, exposure, SSVC, attack chains, services,
+  dependencies and vulnerabilities into an existing CycloneDX 1.4–1.7, SPDX 2.3 or
+  SPDX 3.0.1 JSON SBOM, keeping every input component.
+- **VEX ingest:** `--vex FILE` (repeatable) applies OpenVEX, CycloneDX VEX and CSAF 2.0
+  VEX statements. `--vendor-vex/--no-vendor-vex` applies the Red Hat and SUSE CSAF VEX
+  feeds (cached; refreshed by `db update`). Operator VEX overrides vendor VEX; a vendor
+  `not_affected` on a KEV-listed CVE is refused with a warning.
+- **Policy as code and exceptions:** `--policy startup-sbom.policy.yaml`,
+  `startup-sbom policy check|fields`, and risk-acceptance exceptions (`--exceptions`)
+  with expiry. Accepted findings stay in every report (SARIF suppressions, an "accepted
+  risk" section) and are only left out of the gate. Rego equivalents in `policy/rego`.
+- **Diff mode:** `startup-sbom diff OLD.json NEW.json` with `--fail-on-new`, and GitHub
+  Action baseline inputs with a sticky PR comment.
+- **Rematch and result cache:** `startup-sbom rematch REPORT.json` re-runs matching,
+  enrichment, EOL, supply-chain reach, SSVC and attack chains on a stored report without
+  the target (also with `--vex`, `--policy`, `--exceptions`, `--profile`); the result
+  equals a fresh scan with the same intel. `scan --result-cache` reuses the stored
+  inventory of an unchanged archive, image or registry image.
+- **`registry:<ref>` scan target:** pulls images over the OCI distribution API without a
+  container engine, honours `--platform`, verifies every blob's digest and size, and
+  authenticates with anonymous tokens, `~/.docker/config.json` and Docker credential
+  helpers.
+- **Runtime evidence for `host:` scans:** `/proc/<pid>/maps` and `cgroup` add
+  `loaded_in_memory` evidence (raises confidence only, never `not_affected`) and
+  `stale_library` findings naming the service to restart when running code was deleted
+  or replaced on disk.
+- **`-f fixes`:** a directory of reviewable fix artifacts from the minimal fix plan
+  (systemd hardening drop-ins, an Ansible playbook, Dockerfile suggestions). Nothing is
+  applied.
+- **New output formats:** `-f spdx3` (SPDX 3.0.1 JSON-LD with the Security profile),
+  `-f csaf-vex` (CSAF 2.0 VEX), `-f defectdojo` (Generic Findings Import) and `-f ocsf`
+  (OCSF 1.10.0 Vulnerability Finding, JSON Lines), each validated against the official
+  schema or tooling.
+- **Compliance profiles:** `--profile ntia|cisa|bsi-tr-03183|cra` writes
+  `conformance.json` and `conformance.md`; `--profile-strict` exits 1 on an unmet MUST
+  requirement a scan could meet. A non-blocking CI job cross-checks with sbomqs.
+- **CycloneDX metadata:** `metadata.lifecycles` (post-build / operations) and BSI
+  TR-03183 component properties where the scan proves them.
+- **Identity hints and cloud chains:** an optional `identity` block (cloud-init instance
+  and provider, image ids, container image digest; cloud agents and credential files by
+  presence only), `attack_chains[].terminal_privilege`, and rule R13 "cloud credentials
+  reachable". Existing chain ids are unchanged.
+- **Integrations:** `startup-sbom upload dtrack` (Dependency-Track SBOM and VEX upload),
+  Action inputs `attest`/`image`/`digest` to attest the SBOM to an image, `scan --sign`
+  (optional `sign` extra) for keyless Sigstore bundles, and CI templates for GitLab,
+  Jenkins and Azure DevOps in `integrations/`.
+- **Corporate networks and air gaps:** `startup-sbom net hosts` prints the allow-list,
+  `--ca-bundle` / `--system-trust` for TLS-inspecting proxies, `db update --osv/--eol`,
+  `db export --bundle` / `db import`, and a daily signed offline intel bundle on GHCR.
+- **Enterprise LLM routes:** AWS Bedrock, Azure OpenAI and Vertex AI providers
+  (`ai-bedrock`, `ai-azure` extras) and `--ai-redact paths|packages|all`.
+- **Kubernetes:** Helm chart `deploy/helm/startup-sbom` with a CronJob scanning images by
+  digest and an optional read-only node DaemonSet.
+- **Benchmark:** `bench/` compares Startup-SBOM with Trivy and Grype on 13 pinned images
+  against package-database ground truth, refreshed by a monthly workflow.
+- **Fuzzing:** Atheris harnesses for the ELF, rpmdb, text and tar parsers, run by
+  ClusterFuzzLite on pull requests and daily.
+- **Project trust signals:** OpenSSF Scorecard workflow and badge, OpenSSF Best Practices
+  badge, support and stability policy, GOVERNANCE.md, MAINTAINERS.md and CODEOWNERS.
+  Releases now attach the build provenance as `.provenance.sigstore.json` and
+  `.intoto.jsonl`.
+
+### Changed
+
+- Native report schema 2.3 (additive): `inventory`, `identity`, `policy`,
+  `vulnerabilities[].vex` / `status_before_vex`, `packages[].loaded_by` / `evidence`,
+  `attack_chains[].terminal_privilege`, `metadata.coverage.vex_sources` /
+  `live_processes`, and new fix fields. 2.2 reports still load.
+- The HTTPS allow-list is one structured table (`startup-sbom net hosts`) and the
+  SECURITY.md host list is generated from it. It gains the Red Hat and SUSE CSAF VEX
+  paths; `registry:` and `upload dtrack` allow their user-given host for that one client.
+- HTTP responses are size-capped while streaming.
+- New runtime dependency: PyYAML.
+
+### Fixed
+
+- The installed `startup-sbom` command always exited 0, so `--fail-on` never failed a
+  CI build. It now exits 1 when the gate is reached.
+- Layered tar filesystems no longer crash on very deep member paths, on a file above a
+  member's parent directory, or on a bare `.wh.` whiteout (found by fuzzing).
+- Symlink loops no longer crash file-ownership indexing; `explain` warnings are no longer
+  dropped; a report whose `metadata` is not an object no longer crashes the loader.
+
+### Security
+
+- Codacy CLI tooling: minimatch 11.0.10, fast-xml-parser 5.12.1, cross-spawn 7.1.2 and
+  glob 14.0.7 (`npm audit` reports 0 vulnerabilities).
+- `uv.lock` relocked for the 2.0.6 version bump, which had broken every CI job.
+
 ## [2.0.6] - 2026-11-15
 Dependabot found security issues and merged them to main, updating version to make sure pip
 also gets the updated version.

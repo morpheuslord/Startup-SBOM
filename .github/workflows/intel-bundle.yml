@@ -1,0 +1,113 @@
+# Daily offline intel bundle for air-gapped scans.
+#
+# Fills an empty cache with KEV, EPSS, endoflife.date and the redistributable OSV bulk
+# exports (see NOTICE.md), packs it with `startup-sbom db export`, attests it with
+# Sigstore (actions/attest) and publishes it to GHCR as an OCI artifact:
+#
+#   oras pull ghcr.io/morpheuslord/startup-sbom-intel:latest
+#   gh attestation verify intel.tar.zst -R morpheuslord/Startup-SBOM \
+#     --bundle intel.tar.zst.sigstore.json
+#   startup-sbom db import intel.tar.zst
+name: intel-bundle
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: intel-bundle
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.0"
+  ARTIFACT_TYPE: application/vnd.startup-sbom.intel-bundle.v1
+  LAYER_TYPE: application/vnd.startup-sbom.intel-bundle.v1.tar+zstd
+
+jobs:
+  bundle:
+    name: build, attest and publish
+    if: github.repository == 'morpheuslord/Startup-SBOM'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write # push the OCI artifact to GHCR
+      id-token: write # Sigstore signing for the attestation
+      attestations: write # GitHub artifact attestations
+      artifact-metadata: write # attestation storage records
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --locked --no-dev
+
+      - name: Fetch feeds into an empty cache
+        env:
+          STARTUP_SBOM_CACHE_DIR: ${{ runner.temp }}/cache
+        run: |
+          set -euo pipefail
+          uv run --locked --no-dev startup-sbom db update --osv redistributable --eol \
+            | tee "$RUNNER_TEMP/update.txt"
+          # a bundle missing a core feed would make offline scans silently weaker
+          if grep -E '^(kev|epss|osv/[^:]+): error' "$RUNNER_TEMP/update.txt"; then
+            echo "::error::a core feed failed to update; not publishing a partial bundle"
+            exit 1
+          fi
+
+      - name: Export the bundle
+        id: export
+        env:
+          STARTUP_SBOM_CACHE_DIR: ${{ runner.temp }}/cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          uv run --locked --no-dev startup-sbom db export --bundle "$RUNNER_TEMP/out/intel.tar.zst"
+          # prove the bundle imports cleanly before anyone else downloads it
+          STARTUP_SBOM_CACHE_DIR="$RUNNER_TEMP/verify" \
+            uv run --locked --no-dev startup-sbom db import "$RUNNER_TEMP/out/intel.tar.zst"
+          digest="$(sha256sum "$RUNNER_TEMP/out/intel.tar.zst" | cut -d' ' -f1)"
+          echo "sha256=${digest}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the bundle (Sigstore)
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/intel.tar.zst
+
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      - name: Publish to GHCR
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
+          DAY: ${{ steps.export.outputs.date }}
+          DIGEST: ${{ steps.export.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/startup-sbom-intel"
+          cd "$RUNNER_TEMP/out"
+          cp "$ATTESTATION" intel.tar.zst.sigstore.json
+          printf '%s' "$REGISTRY_TOKEN" | oras login ghcr.io -u "$REGISTRY_USER" --password-stdin
+          oras push "${repo}:${DAY}" \
+            --artifact-type "$ARTIFACT_TYPE" \
+            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.created=${DAY}" \
+            --annotation "dev.startup-sbom.bundle.sha256=${DIGEST}" \
+            "intel.tar.zst:${LAYER_TYPE}" \
+            "intel.tar.zst.sigstore.json:application/vnd.dev.sigstore.bundle.v0.3+json"
+          oras tag "${repo}:${DAY}" latest
+          oras logout ghcr.io
+          {
+            echo "### Offline intel bundle ${DAY}"
+            echo
+            echo "- \`${repo}:${DAY}\` (also \`latest\`)"
+            echo "- sha256 \`${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

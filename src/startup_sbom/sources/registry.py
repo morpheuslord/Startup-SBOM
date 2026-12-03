@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from startup_sbom.errors import NetworkError, TargetError
-from startup_sbom.net import HttpClient, ScopedOrigin, redirect_allowed
+from startup_sbom.net import HttpClient, ScopedOrigin, TlsTrust, redirect_allowed
 from startup_sbom.rootfs import LayerBlob
 from startup_sbom.sources.archive import DEFAULT_MAX_ENTRIES, Opened, image_opened
 from startup_sbom.sources.compression import CHUNK, Workspace
@@ -503,10 +503,11 @@ def open_registry(
     max_entries: int = DEFAULT_MAX_ENTRIES,
     http: HttpClient | None = None,
     credentials: CredentialStore | None = None,
+    tls: TlsTrust | None = None,
 ) -> Opened:
     """Pull ``text`` (an image reference) into ``ws`` and open it as a read-only RootFS."""
     ref = ImageReference.parse(text)
-    client_http = http or HttpClient(timeout=HTTP_TIMEOUT)
+    client_http = http or HttpClient(timeout=HTTP_TIMEOUT, trust=tls)
     try:
         client = RegistryClient(ref, client_http, ws, credentials)
         store = RegistryStore(client, ws)

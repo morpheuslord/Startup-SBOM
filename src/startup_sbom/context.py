@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from startup_sbom.models import ContainerInfo, OSInfo
+from startup_sbom.net import TlsTrust
 from startup_sbom.rootfs import RootFS
 
 log = logging.getLogger("startup_sbom")
@@ -33,6 +34,8 @@ class ScanOptions:
     eol: bool = True
     cache_dir: Path | None = None
     http_timeout: float = 30.0
+    #: CA trust for HTTPS (``--ca-bundle`` / ``--system-trust``); ``None`` reads the env.
+    tls: TlsTrust | None = None
     # analysis depth
     language_packages: bool = True
     link_analysis: bool = True

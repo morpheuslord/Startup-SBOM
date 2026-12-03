@@ -180,7 +180,10 @@ def _client(http: HttpClient | None, options: ScanOptions) -> Iterator[HttpClien
         yield http
         return
     client = HttpClient(
-        offline=options.offline, cache_dir=options.cache_dir, timeout=options.http_timeout
+        offline=options.offline,
+        cache_dir=options.cache_dir,
+        timeout=options.http_timeout,
+        trust=options.tls,
     )
     try:
         yield client
@@ -223,7 +226,9 @@ def scan(
         stored.metadata.target.reference = spec.label
     with _client(http, options) as client:
         if stored is None:
-            with open_target(spec, platform=options.platform, offline=options.offline) as acquired:
+            with open_target(
+                spec, platform=options.platform, offline=options.offline, tls=options.tls
+            ) as acquired:
                 if cache is not None and key is None:
                     key = cache.key(acquired.target.kind, acquired.image_digest, options)
                     stored = cache.load(key) if key else None

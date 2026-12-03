@@ -47,6 +47,10 @@ class NetworkError(StartupSBOMError):
         self.status = status  # the HTTP status, when the server did answer
 
 
+class BundleError(TargetError):
+    """An offline intel bundle is malformed or fails verification (exit code 2)."""
+
+
 class OutputError(StartupSBOMError):
     """A report could not be written."""
 
