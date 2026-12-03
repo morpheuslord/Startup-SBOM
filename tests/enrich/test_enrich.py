@@ -23,7 +23,7 @@ from startup_sbom.report import RenderOptions, render
 from startup_sbom.report.native import scan_uuid
 
 SPECS = {"1.5": SchemaVersion.V1_5, "1.6": SchemaVersion.V1_6, "1.7": SchemaVersion.V1_7}
-INPUTS = ["syft.cdx.json", "trivy.cdx.json", "syft.spdx.json", "sbom.spdx3.json"]
+INPUTS = ["syft-cyclonedx.json", "trivy-cyclonedx.json", "syft-spdx.json", "spdx3-sample.json"]
 ZLIB = "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64&distro=debian-12&upstream=zlib"
 BASE = ["--offline", "--sources", "none", "--no-eol", "--no-epss", "--no-kev", "--no-live"]
 BAD_PURL_SPDX = json.dumps(
@@ -139,21 +139,21 @@ def test_metadata_tools_serial_and_bom_link(report: Report, name: str) -> None:
 
 def test_bom_link_forms(report: Report, fixture_doc: Doc) -> None:
     link = lambda d: next(e["url"] for e in d["externalReferences"] if e["type"] == "bom")  # noqa: E731
-    assert link(_enrich(report, "syft.cdx.json")) == (
+    assert link(_enrich(report, "syft-cyclonedx.json")) == (
         "urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1"
     )
-    assert link(_enrich(report, "syft.spdx.json")).startswith("https://anchore.com/syft/dir/")
-    no_serial = fixture_doc("syft.cdx.json")
+    assert link(_enrich(report, "syft-spdx.json")).startswith("https://anchore.com/syft/dir/")
+    no_serial = fixture_doc("syft-cyclonedx.json")
     del no_serial["serialNumber"]
     assert link(_enrich(report, no_serial)) == "inline.json"
-    bad_serial = fixture_doc("syft.cdx.json")
+    bad_serial = fixture_doc("syft-cyclonedx.json")
     bad_serial["serialNumber"] = "urn:uuid:not-a-uuid"
     assert link(_enrich(report, bad_serial)) == "inline.json"
 
 
 # --------------------------------------------------------------------------- Syft
 def test_syft_join_and_properties(report: Report) -> None:
-    doc = _enrich(report, "syft.cdx.json")
+    doc = _enrich(report, "syft-cyclonedx.json")
     out = _all(doc)
     by_name = {c["name"]: c for c in out.values() if c["type"] != "operating-system"}
 
@@ -201,7 +201,7 @@ def test_syft_join_and_properties(report: Report) -> None:
 
 
 def test_trivy_join(report: Report) -> None:
-    doc = _enrich(report, "trivy.cdx.json")
+    doc = _enrich(report, "trivy-cyclonedx.json")
     out = _all(doc)
     tz = _props(out["0c3e7f1a-8a4d-4c55-a2a3-5b0e9d7c6f10"])
     assert tz["startup-sbom:join:method"] == ["name-version-type"]  # no purl, Trivy PkgType
@@ -219,7 +219,7 @@ def test_trivy_join(report: Report) -> None:
 
 
 def test_spdx_join(report: Report) -> None:
-    doc = _enrich(report, "syft.spdx.json")
+    doc = _enrich(report, "syft-spdx.json")
     out = _all(doc)
     tz = _props(out["SPDXRef-Package-deb-tzdata-33cc"])
     assert tz["startup-sbom:join:method"] == ["name-version"]  # no purl, no type
@@ -230,7 +230,7 @@ def test_spdx_join(report: Report) -> None:
 
 
 def test_legacy_tools_are_converted(report: Report, fixture_doc: Doc) -> None:
-    old = fixture_doc("trivy.cdx.json")
+    old = fixture_doc("trivy-cyclonedx.json")
     old["specVersion"] = "1.4"
     old["metadata"]["tools"] = [{"vendor": "aquasecurity", "name": "trivy", "version": "0.50.0"}]
     doc = _enrich(report, old)
@@ -243,7 +243,7 @@ def test_legacy_tools_are_converted(report: Report, fixture_doc: Doc) -> None:
 
 # --------------------------------------------------------------------------- edge cases
 def test_rendering_is_deterministic_and_leaves_the_input_untouched(report: Report) -> None:
-    enrichment = Enrichment.load(FIXTURES / "syft.cdx.json")
+    enrichment = Enrichment.load(FIXTURES / "syft-cyclonedx.json")
     before = {
         str(c.bom_ref): sorted(p.name for p in c.properties)
         for c in enrichment.source.bom.components
@@ -259,7 +259,7 @@ def test_rendering_is_deterministic_and_leaves_the_input_untouched(report: Repor
 
 
 def test_enriching_an_enriched_sbom_replaces_stale_properties(report: Report) -> None:
-    once = _enrich(report, "syft.cdx.json")
+    once = _enrich(report, "syft-cyclonedx.json")
     twice = _enrich(report, once)
     assert set(_all(twice)) == set(_all(once))
     for comp in _all(twice).values():
@@ -273,7 +273,7 @@ def test_enriching_an_enriched_sbom_replaces_stale_properties(report: Report) ->
 
 
 def test_colliding_refs_are_renamed(report: Report, fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     doc["components"].append(
         {"bom-ref": "svc:systemd:ssh.service", "type": "library", "name": "squatter"}
     )
@@ -287,7 +287,7 @@ def test_colliding_refs_are_renamed(report: Report, fixture_doc: Doc) -> None:
 
 
 def test_input_without_root_keeps_ours(report: Report, fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     del doc["metadata"]["component"]
     out = _enrich(report, doc)
     root = out["metadata"]["component"]
@@ -297,7 +297,7 @@ def test_input_without_root_keeps_ours(report: Report, fixture_doc: Doc) -> None
 
 
 def test_dangling_dependencies_are_dropped_and_counted(report: Report, fixture_doc: Doc) -> None:
-    doc = fixture_doc("syft.cdx.json")
+    doc = fixture_doc("syft-cyclonedx.json")
     doc["dependencies"].append({"ref": "nowhere", "dependsOn": ["also-nowhere", "elsewhere"]})
     out = _enrich(report, doc)
     assert "nowhere" not in {d["ref"] for d in out["dependencies"]}
@@ -409,7 +409,7 @@ def test_cli_enrich_writes_cyclonedx_by_default(rootfs: Path, tmp_path: Path) ->
         [
             "enrich",
             "--sbom",
-            str(FIXTURES / "syft.cdx.json"),
+            str(FIXTURES / "syft-cyclonedx.json"),
             f"dir:{rootfs}",
             *BASE,
             "-o",
@@ -430,7 +430,7 @@ def test_cli_scan_sbom_with_several_formats(rootfs: Path, tmp_path: Path) -> Non
     result = runner.invoke(
         cli.app,
         [
-            "scan", f"dir:{rootfs}", *BASE, "--sbom", str(FIXTURES / "trivy.cdx.json"),
+            "scan", f"dir:{rootfs}", *BASE, "--sbom", str(FIXTURES / "trivy-cyclonedx.json"),
             "-f", "json", "-f", "cyclonedx", "-f", "cdx-vex", "--cdx-spec", "1.7",
             "-o", str(out), "-q",
         ],
@@ -451,7 +451,7 @@ def test_cli_enrich_to_stdout(rootfs: Path) -> None:
         [
             "enrich",
             "--sbom",
-            str(FIXTURES / "sbom.spdx3.json"),
+            str(FIXTURES / "spdx3-sample.json"),
             f"dir:{rootfs}",
             *BASE,
             "-o",
@@ -519,7 +519,7 @@ def test_cli_missing_sbom_file(
 
 def test_cli_rematch_with_sbom_matches_enrich(rootfs: Path, tmp_path: Path) -> None:
     """The overlay is render-time, so a rematch enriches exactly like a scan."""
-    sbom = str(FIXTURES / "syft.cdx.json")
+    sbom = str(FIXTURES / "syft-cyclonedx.json")
     first = tmp_path / "scan"
     args = ["enrich", "--sbom", sbom, f"dir:{rootfs}", *BASE, "-f", "json", "-f", "cyclonedx"]
     result = runner.invoke(cli.app, [*args, "-o", str(first)])
