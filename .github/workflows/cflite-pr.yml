@@ -1,0 +1,53 @@
+name: ClusterFuzzLite PR
+
+# Builds the Atheris harnesses in fuzz/ with .clusterfuzzlite/ and fuzzes the
+# ones a pull request can affect for five minutes. Crashes fail the job and are
+# uploaded to code scanning as SARIF. No long-lived token: corpora from the
+# daily batch run are fetched from its Actions artifacts with GITHUB_TOKEN.
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "fuzz/**"
+      - ".clusterfuzzlite/**"
+      - ".github/workflows/cflite-pr.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: fuzz (code-change)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the pull request
+      security-events: write # upload crash SARIF to code scanning
+      actions: read # fetch the batch run's corpus artifacts
+    steps:
+      - name: Build fuzzers
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          mode: code-change
+          fuzz-seconds: 300
+          output-sarif: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload SARIF
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: github/codeql-action/upload-sarif@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+        with:
+          sarif_file: cifuzz-sarif/results.sarif
+          checkout_path: cifuzz-sarif
+          category: clusterfuzzlite
