@@ -30,6 +30,7 @@ EXPECTED = {
     "sarif": "results.sarif",
     "openvex": "vex.openvex.json",
     "cdx-vex": "vex.cdx.json",
+    "csaf-vex": "vex.csaf.json",
     "markdown": "report.md",
     "html": "report.html",
     "dot": "attack-graph.dot",

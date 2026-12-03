@@ -43,7 +43,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV).")
+db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV, vendor VEX).")
 app.add_typer(db_app, name="db")
 
 
@@ -54,6 +54,7 @@ class Format(StrEnum):
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
+    csaf_vex = "csaf-vex"
     markdown = "markdown"
     html = "html"
     dot = "dot"
@@ -133,6 +134,22 @@ def scan(
             help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
         ),
     ] = False,
+    vex_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--vex",
+            help="OpenVEX, CycloneDX VEX or CSAF 2.0 VEX to apply (repeatable; overrides vendor).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    vendor_vex: Annotated[
+        bool | None,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Apply Red Hat / SUSE CSAF VEX (default: when the distribution matches).",
+        ),
+    ] = None,
     no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
     no_language_packages: Annotated[
         bool, typer.Option("--no-language-packages", help="Skip Python/npm/Go/Java/Rust.")
@@ -294,6 +311,13 @@ def scan(
     unknown = set(vuln_sources) - {"osv", "arch", "nvd"}
     if unknown:
         raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
+    from startup_sbom.vulns.vex import VexDocument
+
+    for path in vex_files or []:
+        try:
+            VexDocument.load(path)
+        except StartupSBOMError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--vex") from exc
     options = ScanOptions(
         offline=offline,
         vuln_sources=vuln_sources,
@@ -301,6 +325,8 @@ def scan(
         epss=not no_epss,
         kev=not no_kev,
         derivative_fallback=not no_derivative_fallback,
+        vex_files=tuple(vex_files or ()),
+        vendor_vex=vendor_vex,
         eol=not no_eol,
         cache_dir=_cache_dir(),
         language_packages=not no_language_packages,
@@ -553,14 +579,22 @@ def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
 
 
 @db_app.command("update")
-def db_update() -> None:
-    """Download/refresh KEV and EPSS feeds into the local cache."""
+def db_update(
+    vendor_vex: Annotated[
+        bool,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Also refresh the Red Hat / SUSE VEX indexes and cached VEX documents.",
+        ),
+    ] = True,
+) -> None:
+    """Download/refresh KEV, EPSS and vendor VEX feeds into the local cache."""
     from startup_sbom.net import HttpClient
     from startup_sbom.vulns import update_feeds
 
     configure_logging()
     with HttpClient(cache_dir=_cache_dir()) as http:
-        for name, state in sorted(update_feeds(http).items()):
+        for name, state in sorted(update_feeds(http, vendor_vex=vendor_vex).items()):
             typer.echo(f"{name}: {state}")
 
 

@@ -71,6 +71,7 @@ from startup_sbom.models import (
     Report,
     SSVCDecision,
     Threat,
+    VexOrigin,
     Vulnerability,
     WhatIf,
 )
@@ -320,7 +321,21 @@ class _Engine:
                 retrieved=vuln.modified,
                 confidence=vuln.match_confidence,
             )
-            premises.append(p.derive(f"{vuln.id}@{t.package}", "vuln.match", [pkg_ev, adv]))
+            # VEX statements about this match (operator or vendor), applied or refused
+            vex = [
+                p.fact(
+                    EvidenceKind.USER_INPUT
+                    if c.origin is VexOrigin.USER
+                    else EvidenceKind.ADVISORY,
+                    f"{c.author or c.origin.value} VEX: {c.status.value}"
+                    + (f" ({c.note})" if c.note else ""),
+                    c.source,
+                    locator=c.product,
+                    retrieved=c.timestamp,
+                )
+                for c in vuln.vex
+            ]
+            premises.append(p.derive(f"{vuln.id}@{t.package}", "vuln.match", [pkg_ev, adv, *vex]))
             # -- feeds
             if vuln.epss is not None:
                 pct = (

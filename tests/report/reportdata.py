@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT4, DRAFT7
 
 from startup_sbom.models import (
     SSVC,
@@ -602,10 +604,27 @@ def build_report(*, hostile: bool = False, container: bool = False) -> Report:
     )
 
 
+#: Remote ``$ref`` targets of the vendored schemas, served from pinned copies (no network).
+REMOTE_SCHEMAS = {
+    "https://www.first.org/cvss/cvss-v2.0.json": "cvss-v2.0.schema.json",
+    "https://www.first.org/cvss/cvss-v3.0.json": "cvss-v3.0.schema.json",
+    "https://www.first.org/cvss/cvss-v3.1.json": "cvss-v3.1.schema.json",
+}
+
+
+def _registry() -> Registry[Any]:
+    resources = []
+    for uri, name in REMOTE_SCHEMAS.items():
+        contents = json.loads((SCHEMAS / name).read_text(encoding="utf-8"))
+        spec = DRAFT7 if "draft-07" in contents.get("$schema", "") else DRAFT4
+        resources.append((uri, Resource.from_contents(contents, default_specification=spec)))
+    return Registry().with_resources(resources)
+
+
 def validate_schema(doc: object, schema_file: str) -> None:
     """Validate ``doc`` against a vendored schema; fail with all error messages."""
     schema = json.loads((SCHEMAS / schema_file).read_text(encoding="utf-8"))
     cls = jsonschema.validators.validator_for(schema)
-    validator = cls(schema, format_checker=cls.FORMAT_CHECKER)
+    validator = cls(schema, format_checker=cls.FORMAT_CHECKER, registry=_registry())
     errors = sorted(validator.iter_errors(doc), key=str)
     assert not errors, "\n".join(f"{list(e.absolute_path)}: {e.message[:300]}" for e in errors)

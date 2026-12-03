@@ -12,6 +12,7 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `sarif` | `results.sarif` | SARIF 2.1.0 for GitHub code scanning and other SARIF viewers |
 | `openvex` | `vex.openvex.json` | OpenVEX 0.2.0 |
 | `cdx-vex` | `vex.cdx.json` | Standalone CycloneDX VEX with BOM-Links |
+| `csaf-vex` | `vex.csaf.json` | CSAF 2.0 document of category `csaf_vex` |
 | `markdown` | `report.md` | GitHub-flavoured Markdown with Mermaid attack-chain diagrams |
 | `html` | `report.html` | Self-contained, offline, interactive HTML report |
 | `dot` | `attack-graph.dot` | Graphviz attack / blast-radius graph |
@@ -28,6 +29,10 @@ Without `-o -`, a Rich console summary is printed as well (`report/console.py`);
 **SARIF** emits one rule per vulnerability id plus one rule per attack-chain and supply-chain finding kind. Results point at in-image paths relative to `ROOTFS` and carry a stable `primaryLocationLineHash` (the analysed filesystem is not part of the repository). GitHub's limits — 25 000 results/rules per run, 20 tags per rule, 1 000 locations per result — are respected.
 
 **VEX** is conservative by design: "not observed on an execution path" is not proof of "not affected" (login shells, `dlopen`, files parsed by other processes are not fully visible to static analysis). Installed-only vulnerabilities are therefore `under_investigation`; the operator can opt in to `not_affected` with justification `vulnerable_code_not_in_execute_path` via `--vex-unreachable-not-affected`, but KEV-listed vulnerabilities never are. The CycloneDX VEX variant is an independent document whose `affects` refs are BOM-Links (`urn:cdx:<serial>/<version>#<bom-ref>`), which is what Trivy requires and what Dependency-Track ingests via `PUT /api/v1/vex`.
+
+**CSAF VEX** (`-f csaf-vex`) is a CSAF 2.0 document of category `csaf_vex` with exactly the statuses of the OpenVEX output (`fixed`, `known_affected`, `known_not_affected`, `under_investigation`). The product tree holds one full product name per package with a matched vulnerability, identified by its purl, with a stable product id `CSAFPID-<hash of the package id>`; vulnerabilities carry the CVE (other ids under `ids`), a description note, CVSS v3 scores where known, a justification flag and an impact statement for every not-affected product, and a remediation (`vendor_fix`, `none_available` or `no_fix_planned`) for every affected one, as the profile requires. The publisher is `startup-sbom` with category `other`. A scan with no matched vulnerabilities produces a schema-valid document that names the analysed system and says so in a note. Tests validate the output against the official OASIS CSAF 2.0 JSON schema (pinned with the FIRST CVSS schemas it references).
+
+Statuses that came from ingested VEX (`--vex`, vendor feeds; see [VEX ingest](vulnerabilities-and-threats.md#vex-ingest)) are carried into all three VEX outputs, with the statement's author and source in the impact or status note and its justification label where it gave one.
 
 **Markdown** renders on GitHub, in PR comments and in Actions job summaries; Mermaid attack graphs render natively on GitHub. Every string from the scanned system is neutralised against Markdown/HTML injection, table pipes and `@`-mentions.
 
@@ -59,6 +64,11 @@ The human-readable reports carry two items that come from the threat model and t
 | `explanations.fixes[].services` | the service ids a hardening fix changes |
 | `explanations.fixes[].directives` | the systemd `[Service]` lines that implement a hardening fix (e.g. `NoNewPrivileges=yes`) |
 | `explanations.fixes[].version` | for upgrade fixes, the smallest version that fixes every threat it resolves |
+| `vulnerabilities[].vex[]` | `VexClaim` objects: every VEX statement that matched the finding — `origin` (`user` or `vendor`), `author`, `source` (feed URL, or `file name (sha256:…)`), `status`, `justification`, `statement`, `action`, `product`, `timestamp`, `applied`, `note` |
+| `vulnerabilities[].status_before_vex` | the matcher's status when a VEX statement changed it, else `null` |
+| `metadata.coverage.vex_sources` | VEX documents and vendor feeds consulted (`user:<format>:<file>`, `vendor:redhat`, `vendor:suse`) |
+
+The human reports show such a status as, for example, `not_affected (vendor VEX: Red Hat Product Security)`, or `affected (vendor VEX: … says not_affected; refused, CVE is in KEV)`.
 
 The exchange contract built on these fields is in [cloudg exchange](design/cloudg-exchange.md). Instance and account ids are identifiers, not secrets, but treat reports from cloud hosts as inventory data when sharing them.
 

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from startup_sbom.errors import OutputError
 from startup_sbom.models import Report
 from startup_sbom.report.cdxvex import render_cdx_vex
+from startup_sbom.report.csaf import render_csaf_vex
 from startup_sbom.report.cyclonedx import render_cyclonedx
 from startup_sbom.report.fixes import render_fixes
 from startup_sbom.report.graphs import render_dot, render_mermaid
@@ -90,6 +91,7 @@ FORMATS: dict[str, FormatSpec] = {
         FormatSpec("sarif", "results.sarif", render_sarif, "SARIF 2.1.0 (code scanning)"),
         FormatSpec("openvex", "vex.openvex.json", render_openvex, "OpenVEX 0.2.0"),
         FormatSpec("cdx-vex", "vex.cdx.json", render_cdx_vex, "CycloneDX VEX"),
+        FormatSpec("csaf-vex", "vex.csaf.json", render_csaf_vex, "CSAF 2.0 VEX"),
         FormatSpec("markdown", "report.md", render_markdown, "Markdown report (Mermaid)"),
         FormatSpec("html", "report.html", render_html, "self-contained HTML report"),
         FormatSpec("dot", "attack-graph.dot", render_dot, "Graphviz attack graph"),

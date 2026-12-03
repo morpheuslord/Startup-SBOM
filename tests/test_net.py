@@ -276,3 +276,9 @@ def test_send_stream_and_form() -> None:
         off.allow(REG)
         with pytest.raises(NetworkError, match="offline"):
             off.send("GET", "https://reg.example.com:5000/v2/")
+    # vendor VEX feeds are path-prefixed too (SECURITY.md item 6)
+    assert {"security.access.redhat.com", "ftp.suse.com"}.isdisjoint(ALLOWED_HOSTS)
+    assert url_allowed("https://security.access.redhat.com/data/csaf/v2/vex/changes.csv")
+    assert not url_allowed("https://security.access.redhat.com/data/csaf/v2/advisories/x")
+    assert url_allowed("https://ftp.suse.com/pub/projects/security/csaf-vex/index.txt")
+    assert not url_allowed("https://ftp.suse.com/pub/opensuse/x.rpm")
