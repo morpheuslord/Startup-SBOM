@@ -49,16 +49,16 @@ The scanned target (directory, archive, image or container) is **untrusted input
    `chroot`s, uses `sudo`, or runs `systemd-analyze` inside the target. Boot timing
    comes only from a file you supply with `--boot-timing` (or the live host in `host:`
    mode). Execution in the opt-in chroot mode is covered by item 10.
-2. **Never writes to the target.** Reports are written atomically, only into the output
-   directory you choose with `-o/--output`. Fix artifacts (`-f fixes`: systemd drop-ins,
-   an Ansible playbook, Dockerfile lines) are files in that directory too; the tool never
-   applies them and runs no `systemctl`, `ansible` or `docker` command to do so. Besides
-   the output directory the tool writes only below its cache directory
-   (`STARTUP_SBOM_CACHE_DIR`, by default the per-user cache such as
-   `~/.cache/startup-sbom`): `http/` (cached feed and advisory responses), `intel/`
-   (prefetched intelligence) and, only with `scan --result-cache`, `results/` (native
-   reports of earlier scans of archives and images, owner-only files in owner-only
-   directories, pruned after 30 days unused or beyond 512 entries).
+2. **Never writes to the target.** Reports (and `diff` / `policy check` output) are
+   written atomically, only into the output directory you choose with `-o/--output`. Fix
+   artifacts (`-f fixes`: systemd drop-ins, an Ansible playbook, Dockerfile lines) are
+   files in that directory too; the tool never applies them and runs no `systemctl`,
+   `ansible` or `docker` command to do so. Besides the output directory the tool writes
+   only below its cache directory (`STARTUP_SBOM_CACHE_DIR`, by default the per-user
+   cache such as `~/.cache/startup-sbom`): `http/` (cached feed and advisory responses),
+   `intel/` (prefetched intelligence) and, only with `scan --result-cache`, `results/`
+   (native reports of earlier scans of archives and images, owner-only files in
+   owner-only directories, pruned after 30 days unused or beyond 512 entries).
 3. **Root-confined reads.** Every target path is resolved component by component inside
    the target root: absolute and relative symlinks are re-rooted at the image root,
    symlink chains have a hop budget, files are opened with `O_NOFOLLOW | O_NONBLOCK`,
@@ -122,6 +122,10 @@ The scanned target (directory, archive, image or container) is **untrusted input
 9. **Safe output.** Untrusted strings are escaped for the console, Markdown, HTML, DOT,
    Mermaid and SARIF; the HTML report is self-contained (no remote scripts). The live
    dashboard and the TUI sanitise every string and render it as plain text, never markup.
+   The `diff` Markdown meant for PR comments is escaped the same way (no HTML, no
+   `@mentions`). Policy and exception files (`--policy`, `--exceptions`) are size-capped
+   and parsed with a YAML safe loader that also refuses anchors and aliases; they are
+   data, never code.
 10. **Sandboxed execution in chroot mode.** With `--mode chroot` or `--mode auto`, the
     target's own dynamic loader (`ld.so --list`), `systemctl --root=/ list-unit-files`
     and package manager query (`dpkg-query`, `rpm -qa`, `apk info`, `pacman -Q`) are run

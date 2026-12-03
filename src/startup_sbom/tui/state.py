@@ -15,10 +15,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from startup_sbom.context import ScanOptions
-from startup_sbom.errors import StartupSBOMError, TargetError
+from startup_sbom.errors import InputError, StartupSBOMError, TargetError
 from startup_sbom.models import Report
 from startup_sbom.report.native import MAX_REPORT_BYTES
-from startup_sbom.report.native import load_report as load_native
+from startup_sbom.report.native import load_report as load_native_report
 from startup_sbom.textsafe import safe
 
 SCHEMES: tuple[str, ...] = (
@@ -319,8 +319,8 @@ def equivalent_cli(values: FormValues) -> str:
 def load_report(path: Path, max_bytes: int = MAX_REPORT_BYTES) -> Report:
     """Read and validate a native ``report.json`` (regular file, size-capped)."""
     try:
-        return load_native(path, max_bytes)
-    except TargetError as exc:
+        return load_native_report(path, max_bytes)
+    except InputError as exc:
         raise TuiError(str(exc)) from exc
 
 

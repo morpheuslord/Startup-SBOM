@@ -1,0 +1,325 @@
+{
+  "name": "ubuntu-24.04",
+  "ref": "ubuntu:24.04",
+  "digest": "sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2",
+  "image_id": "sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2",
+  "pkgdb": "dpkg",
+  "truth_packages": 92,
+  "truth_error": null,
+  "tools": {
+    "startup-sbom": {
+      "tool": "startup-sbom",
+      "packages": {
+        "truth": 92,
+        "found": 92,
+        "exact": 92,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 92,
+      "language_packages": 0,
+      "language_vs_others": {
+        "truth": 0,
+        "found": 0,
+        "exact": 0,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": null,
+        "precision": null
+      },
+      "findings": {
+        "raw_matches": 78,
+        "unique_vulns": 53,
+        "by_severity": {
+          "high": 29,
+          "low": 12,
+          "medium": 37
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 2.5,
+        "peak_rss_mb": 151.1,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": {
+        "runtime_s": 6.69,
+        "peak_rss_mb": 154.9,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "triage": {
+        "threats": 78,
+        "act": 0,
+        "attend": 0,
+        "actionable_vulns": 0,
+        "actionable_kev": 0,
+        "by_reachability": {
+          "installed": 59,
+          "linked_by_service": 7,
+          "setuid": 12
+        }
+      },
+      "notes": [
+        "7 of 78 vulnerabilities have no CVSS vector; their attack vector, privileges and automatability were assessed conservatively as unknown (CVE-2026-120665, CVE-2026-120666, CVE-2026-120667, CVE-2026-123780, CVE-2026-124851 and 2 more)",
+        "apt package lists absent (/var/lib/apt/lists); repository provenance of 92 dpkg packages is unknown"
+      ],
+      "error": null
+    },
+    "trivy": {
+      "tool": "trivy",
+      "packages": {
+        "truth": 92,
+        "found": 92,
+        "exact": 92,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 92,
+      "language_packages": 0,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 39,
+        "unique_vulns": 24,
+        "by_severity": {
+          "low": 5,
+          "medium": 34
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 0.3,
+        "peak_rss_mb": 110.8,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    },
+    "grype": {
+      "tool": "grype",
+      "packages": {
+        "truth": 92,
+        "found": 92,
+        "exact": 92,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 92,
+      "language_packages": 0,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 78,
+        "unique_vulns": 49,
+        "by_severity": {
+          "low": 7,
+          "medium": 69,
+          "negligible": 2
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 2.93,
+        "peak_rss_mb": 219.3,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    }
+  },
+  "overlap": {
+    "tools": [
+      "grype",
+      "startup-sbom",
+      "trivy"
+    ],
+    "unique": {
+      "grype": 49,
+      "startup-sbom": 53,
+      "trivy": 24
+    },
+    "only": {
+      "grype": 2,
+      "startup-sbom": 6,
+      "trivy": 0
+    },
+    "pairwise": {
+      "grype & startup-sbom": 47,
+      "grype & trivy": 24,
+      "startup-sbom & trivy": 24
+    },
+    "all_tools": 24,
+    "union": 55
+  },
+  "kev": {
+    "subject": "startup-sbom",
+    "reference": 0,
+    "found": 0,
+    "subject_kev": 0,
+    "missed": [],
+    "subject_only": [],
+    "recall": null
+  },
+  "vuln_ids": {
+    "grype": [
+      "CVE-2016-20013",
+      "CVE-2016-2781",
+      "CVE-2022-3219",
+      "CVE-2024-10041",
+      "CVE-2024-56433",
+      "CVE-2026-100290",
+      "CVE-2026-102473",
+      "CVE-2026-102474",
+      "CVE-2026-105712",
+      "CVE-2026-107493",
+      "CVE-2026-107494",
+      "CVE-2026-107496",
+      "CVE-2026-115819",
+      "CVE-2026-121481",
+      "CVE-2026-121482",
+      "CVE-2026-121757",
+      "CVE-2026-121758",
+      "CVE-2026-121876",
+      "CVE-2026-124024",
+      "CVE-2026-124709",
+      "CVE-2026-124851",
+      "CVE-2026-126765",
+      "CVE-2026-127039",
+      "CVE-2026-127040",
+      "CVE-2026-127231",
+      "CVE-2026-135901",
+      "CVE-2026-137898",
+      "CVE-2026-18477",
+      "CVE-2026-18508",
+      "CVE-2026-35190",
+      "CVE-2026-40228",
+      "CVE-2026-40558",
+      "CVE-2026-54369",
+      "CVE-2026-54370",
+      "CVE-2026-67693",
+      "CVE-2026-76642",
+      "CVE-2026-78410",
+      "CVE-2026-84785",
+      "CVE-2026-84786",
+      "CVE-2026-88647",
+      "CVE-2026-88648",
+      "CVE-2026-88822",
+      "CVE-2026-88823",
+      "CVE-2026-91094",
+      "CVE-2026-95184",
+      "CVE-2026-95210",
+      "CVE-2026-95690",
+      "CVE-2026-95691",
+      "CVE-2026-95692"
+    ],
+    "startup-sbom": [
+      "CVE-2016-20013",
+      "CVE-2016-2781",
+      "CVE-2022-3219",
+      "CVE-2024-10041",
+      "CVE-2024-56433",
+      "CVE-2025-62813",
+      "CVE-2026-100290",
+      "CVE-2026-102473",
+      "CVE-2026-102474",
+      "CVE-2026-105712",
+      "CVE-2026-107493",
+      "CVE-2026-107494",
+      "CVE-2026-107496",
+      "CVE-2026-115819",
+      "CVE-2026-120665",
+      "CVE-2026-120666",
+      "CVE-2026-120667",
+      "CVE-2026-121481",
+      "CVE-2026-121482",
+      "CVE-2026-121757",
+      "CVE-2026-121758",
+      "CVE-2026-121876",
+      "CVE-2026-123780",
+      "CVE-2026-124024",
+      "CVE-2026-124709",
+      "CVE-2026-124851",
+      "CVE-2026-126765",
+      "CVE-2026-127039",
+      "CVE-2026-127040",
+      "CVE-2026-127231",
+      "CVE-2026-18477",
+      "CVE-2026-18508",
+      "CVE-2026-35190",
+      "CVE-2026-40228",
+      "CVE-2026-40558",
+      "CVE-2026-54369",
+      "CVE-2026-54370",
+      "CVE-2026-67693",
+      "CVE-2026-76642",
+      "CVE-2026-78410",
+      "CVE-2026-84785",
+      "CVE-2026-84786",
+      "CVE-2026-88647",
+      "CVE-2026-88648",
+      "CVE-2026-88822",
+      "CVE-2026-88823",
+      "CVE-2026-91094",
+      "CVE-2026-95184",
+      "CVE-2026-95209",
+      "CVE-2026-95210",
+      "CVE-2026-95690",
+      "CVE-2026-95691",
+      "CVE-2026-95692"
+    ],
+    "trivy": [
+      "CVE-2024-56433",
+      "CVE-2026-100290",
+      "CVE-2026-102473",
+      "CVE-2026-102474",
+      "CVE-2026-105712",
+      "CVE-2026-107493",
+      "CVE-2026-115819",
+      "CVE-2026-121757",
+      "CVE-2026-121758",
+      "CVE-2026-121876",
+      "CVE-2026-124024",
+      "CVE-2026-124851",
+      "CVE-2026-126765",
+      "CVE-2026-127039",
+      "CVE-2026-127040",
+      "CVE-2026-18477",
+      "CVE-2026-18508",
+      "CVE-2026-40228",
+      "CVE-2026-67693",
+      "CVE-2026-76642",
+      "CVE-2026-88647",
+      "CVE-2026-88648",
+      "CVE-2026-95184",
+      "CVE-2026-95210"
+    ]
+  }
+}

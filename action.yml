@@ -15,16 +15,33 @@ branding:
 #       with:
 #         target: docker-archive:image.tar
 #         fail-on: high
+#         policy: startup-sbom.policy.yaml            # optional policy as code
+#         exceptions: .startup-sbom-exceptions.yaml   # optional risk acceptance
+#
+# Baseline diff on pull requests (sticky PR comment):
+#
+#   permissions:
+#     contents: read
+#     actions: read          # download the baseline artifact from the default branch
+#     pull-requests: write   # post / update the diff comment
+#   steps:
+#     - uses: morpheuslord/Startup-SBOM@<full-commit-sha>
+#       with:
+#         target: docker-archive:image.tar
+#         baseline-artifact: startup-sbom-baseline   # report.json uploaded on main
+#         fail-on-new: high
 #
 # Every input reaches the scanner through environment variables and is passed
-# as discrete argv entries; nothing is interpolated into shell source.
+# as discrete argv entries; nothing is interpolated into shell source.  The
+# GitHub token is only given to the steps that call the GitHub API, never to
+# the scanner.
 
 inputs:
   target:
     description: "Scan target: dir:PATH, tar:FILE, docker-archive:FILE, oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME, host:, or an existing path."
     required: true
   formats:
-    description: "Comma-separated output formats: json, cyclonedx, spdx, sarif, openvex, cdx-vex, markdown, html, dot, mermaid."
+    description: "Comma-separated output formats: json, cyclonedx, spdx, spdx3, sarif, openvex, cdx-vex, markdown, html, dot, mermaid."
     required: false
     default: "sarif,cyclonedx,json"
   output-dir:
@@ -63,6 +80,34 @@ inputs:
     description: "Optional NVD API key (only used when the nvd source is enabled via extra-args --sources)."
     required: false
     default: ""
+  policy:
+    description: "Policy file (startup-sbom.policy.yaml): rules that fail or warn on findings. Empty = no policy."
+    required: false
+    default: ""
+  exceptions:
+    description: "Risk-acceptance file (.startup-sbom-exceptions.yaml). Accepted findings stay in the reports but do not fail the gate; expired or invalid exceptions fail the step."
+    required: false
+    default: ""
+  baseline-path:
+    description: "Path to a baseline report.json (e.g. from the default branch). When set, the action diffs the new scan against it."
+    required: false
+    default: ""
+  baseline-artifact:
+    description: "Name of an artifact on the default branch that holds report.json at its root; the newest unexpired one is downloaded and used as the baseline (needs `actions: read`)."
+    required: false
+    default: ""
+  fail-on-new:
+    description: "With a baseline: fail when a new finding reaches this level (none, low, medium, high, critical, attend, act)."
+    required: false
+    default: "none"
+  pr-comment:
+    description: "With a baseline on pull_request events: post or update one sticky PR comment with the diff (needs `pull-requests: write`)."
+    required: false
+    default: "true"
+  github-token:
+    description: "Token for downloading the baseline artifact and commenting on the PR."
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   sarif-file:
@@ -78,8 +123,14 @@ outputs:
     description: "Directory containing every generated report."
     value: ${{ steps.scan.outputs.output-dir }}
   exit-code:
-    description: "Scanner exit code (0 ok, 1 fail-on threshold reached, 2 usage/target error, 3 internal error)."
+    description: "Scanner exit code (0 ok, 1 fail-on threshold or policy failed, 2 usage/target error, 3 internal error)."
     value: ${{ steps.scan.outputs.exit-code }}
+  diff-file:
+    description: "Path to diff.md (empty without a baseline)."
+    value: ${{ steps.scan.outputs.diff-file }}
+  diff-exit-code:
+    description: "Exit code of `startup-sbom diff` (empty without a baseline; 1 = fail-on-new reached)."
+    value: ${{ steps.scan.outputs.diff-exit-code }}
 
 runs:
   using: composite
@@ -89,6 +140,41 @@ runs:
       with:
         version: "0.13.0"
         enable-cache: "false"
+
+    - name: Fetch the baseline report
+      id: baseline
+      if: ${{ inputs.baseline-artifact != '' && inputs.baseline-path == '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SS_ARTIFACT: ${{ inputs.baseline-artifact }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$SS_ARTIFACT" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error title=startup-sbom::invalid baseline-artifact name: $SS_ARTIFACT"
+          exit 2
+        fi
+        dir="$RUNNER_TEMP/startup-sbom-baseline"
+        mkdir -p "$dir"
+        branch="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+        id=""
+        while read -r art_id art_branch; do
+          if [ "$art_branch" = "$branch" ]; then id="$art_id"; break; fi
+        done < <(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+                   -f name="$SS_ARTIFACT" -f per_page=100 \
+                   --jq '.artifacts[] | select(.expired == false) | "\(.id) \(.workflow_run.head_branch)"')
+        if [ -z "$id" ]; then
+          echo "::warning title=startup-sbom::no unexpired '$SS_ARTIFACT' artifact on $branch; skipping the diff"
+          echo "path=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dir/baseline.zip"
+        if ! unzip -o -j -q "$dir/baseline.zip" report.json -d "$dir"; then
+          echo "::warning title=startup-sbom::artifact '$SS_ARTIFACT' has no report.json at its root; skipping the diff"
+          echo "path=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "path=$dir/report.json" >> "$GITHUB_OUTPUT"
 
     - name: Run startup-sbom
       id: scan
@@ -103,6 +189,10 @@ runs:
         SS_VERSION: ${{ inputs.version }}
         SS_PYTHON: ${{ inputs.python-version }}
         SS_NVD_API_KEY: ${{ inputs.nvd-api-key }}
+        SS_POLICY: ${{ inputs.policy }}
+        SS_EXCEPTIONS: ${{ inputs.exceptions }}
+        SS_BASELINE: ${{ inputs.baseline-path != '' && inputs.baseline-path || steps.baseline.outputs.path }}
+        SS_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
       run: |
         set -euo pipefail
         set -f  # no globbing while splitting user-supplied lists
@@ -145,6 +235,16 @@ runs:
           true|True|TRUE|1|yes) args+=(--offline) ;;
         esac
 
+        if [ -n "$SS_POLICY" ]; then args+=(--policy "$SS_POLICY"); fi
+        if [ -n "$SS_EXCEPTIONS" ]; then args+=(--exceptions "$SS_EXCEPTIONS"); fi
+        if [ -n "$SS_BASELINE" ]; then
+          if [ ! -f "$SS_BASELINE" ]; then
+            echo "::error title=startup-sbom::baseline report not found: $SS_BASELINE"
+            exit 2
+          fi
+          if ! $want_json; then args+=(--format json); want_json=true; fi
+        fi
+
         if [ -n "$SS_EXTRA_ARGS" ]; then
           IFS=$' \t\n' read -r -a extra <<< "$SS_EXTRA_ARGS"
           args+=("${extra[@]}")
@@ -167,12 +267,27 @@ runs:
         if $want_cdx && [ -f "$SS_OUTPUT_DIR/sbom.cdx.json" ]; then sbom="$SS_OUTPUT_DIR/sbom.cdx.json"; fi
         if $want_json && [ -f "$SS_OUTPUT_DIR/report.json" ]; then report="$SS_OUTPUT_DIR/report.json"; fi
 
+        diff_file="" drc=""
+        if [ -n "$SS_BASELINE" ] && [ -n "$report" ]; then
+          set +e
+          uvx --python "$SS_PYTHON" --from "$from" startup-sbom diff "$SS_BASELINE" "$report" \
+            --format markdown --format json --output "$SS_OUTPUT_DIR" --fail-on-new "$SS_FAIL_ON_NEW"
+          drc=$?
+          set -e
+          if [ -f "$SS_OUTPUT_DIR/diff.md" ]; then
+            diff_file="$SS_OUTPUT_DIR/diff.md"
+            { cat "$diff_file"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
         {
           echo "exit-code=$rc"
           echo "output-dir=$SS_OUTPUT_DIR"
           echo "sarif-file=$sarif"
           echo "sbom-file=$sbom"
           echo "report-file=$report"
+          echo "diff-file=$diff_file"
+          echo "diff-exit-code=$drc"
         } >> "$GITHUB_OUTPUT"
 
         {
@@ -190,9 +305,41 @@ runs:
 
         case "$rc" in
           0) ;;
-          1) echo "::warning title=startup-sbom::fail-on threshold '$SS_FAIL_ON' reached" ;;
+          1) echo "::warning title=startup-sbom::fail-on threshold '$SS_FAIL_ON' or the policy failed" ;;
           *) echo "::error title=startup-sbom::scanner exited with code $rc" ;;
         esac
+        case "$drc" in
+          ""|0) ;;
+          1) echo "::warning title=startup-sbom::new findings reach fail-on-new '$SS_FAIL_ON_NEW'" ;;
+          *) echo "::error title=startup-sbom::diff exited with code $drc" ;;
+        esac
+
+    - name: Post the diff as a sticky PR comment
+      if: >-
+        ${{ !cancelled() && steps.scan.outputs.diff-file != '' && inputs.pr-comment == 'true'
+        && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SS_DIFF: ${{ steps.scan.outputs.diff-file }}
+        SS_PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$SS_PR" =~ ^[0-9]+$ ]]; then
+          echo "::warning title=startup-sbom::no pull request number; not commenting"
+          exit 0
+        fi
+        # One comment per PR, found by the hidden marker the diff starts with.
+        cid="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$SS_PR/comments" \
+          --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- startup-sbom-diff -->"))) | .id' \
+          | tail -n 1)" || cid=""
+        if [ -n "$cid" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$cid" -F "body=@$SS_DIFF" > /dev/null \
+            || echo "::warning title=startup-sbom::could not update the PR comment (read-only token on a fork?)"
+        else
+          gh pr comment "$SS_PR" --repo "$GITHUB_REPOSITORY" --body-file "$SS_DIFF" \
+            || echo "::warning title=startup-sbom::could not comment on the PR (read-only token on a fork?)"
+        fi
 
     - name: Upload SARIF to code scanning
       if: ${{ !cancelled() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != '' }}
@@ -206,9 +353,13 @@ runs:
       shell: bash
       env:
         SS_RC: ${{ steps.scan.outputs.exit-code }}
+        SS_DIFF_RC: ${{ steps.scan.outputs.diff-exit-code }}
       run: |
         if [ -z "$SS_RC" ]; then
           echo "::error title=startup-sbom::scan step did not report an exit code"
           exit 3
+        fi
+        if [ "$SS_RC" = "0" ] && [ -n "$SS_DIFF_RC" ] && [ "$SS_DIFF_RC" != "0" ]; then
+          exit "$SS_DIFF_RC"
         fi
         exit "$SS_RC"

@@ -56,9 +56,12 @@ def _fail(exc: Exception) -> typer.Exit:
 
 
 def _load_report(path: Path) -> Report:
+    from startup_sbom.errors import InputError
+    from startup_sbom.report.native import load_report
+
     try:
-        return Report.model_validate_json(path.read_bytes())
-    except (OSError, ValueError) as exc:
+        return load_report(path)
+    except InputError as exc:
         raise _fail(exc) from exc
 
 

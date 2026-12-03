@@ -45,6 +45,7 @@ dependencies = [
   "protego>=0.5",
   "platformdirs>=4.4",
   "cvss>=3.6",
+  "pyyaml>=6.0.2",
   "backports.zstd>=1.0; python_version < '3.14'",
 ]
 
@@ -77,6 +78,8 @@ test = [
   "respx>=0.23",
   "jsonschema>=4.23",
   "cyclonedx-python-lib[json-validation]>=11,<12",
+  "spdx3-validate>=0.0.7",
+  "spdx-python-model>=0.0.6",
 ]
 lint = ["ruff>=0.17", "mypy>=2.4"]
 docs = ["mkdocs-material>=9.6,<10"]
@@ -132,11 +135,11 @@ ban-relative-imports = "all"
 python_version = "3.11"
 strict = true
 warn_unreachable = true
-files = ["src"]
+files = ["src", "bench"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["cvss.*", "backports.*", "compression.*", "license_expression.*", "protego.*", "typst.*", "fasta2a.*"]
+module = ["cvss.*", "backports.*", "compression.*", "license_expression.*", "protego.*", "typst.*", "fasta2a.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

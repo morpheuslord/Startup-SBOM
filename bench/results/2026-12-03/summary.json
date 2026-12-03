@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-03",
+  "started": "2026-12-03T06:47:56.393290Z",
+  "finished": "2026-12-03T06:55:46.525279Z",
+  "platform": "linux/amd64",
+  "pins_resolved": "2026-12-03",
+  "host": {
+    "os": "Linux-7.3.5-ogc3.1.fc45.x86_64-x86_64-with-glibc2.39",
+    "cpus": "16",
+    "memory_gib": "30.7",
+    "python": "3.13.13",
+    "docker": "29.9.3",
+    "ci": "local"
+  },
+  "tools": {
+    "startup-sbom": {
+      "version": "2.0.6",
+      "source": "git 13725540b970fa9f04a184bce1432ee64ecbca79"
+    },
+    "trivy": {
+      "version": "0.77.0",
+      "source": "aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+    },
+    "grype": {
+      "version": "0.122.1",
+      "source": "anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c"
+    }
+  },
+  "intel": {
+    "startup-sbom": {
+      "feeds": {
+        "kev": "cached: catalog 2026.11.30, 1810 entries",
+        "epss": "cached: scores 2026-12-02 (fetched 2026-12-03 06:48 UTC)",
+        "arch": "missing"
+      },
+      "osv": "api.osv.dev queried live during each cold run; the measured run re-reads those responses from the cache (--offline)"
+    },
+    "trivy": {
+      "vulnerability_db": {
+        "Version": 2,
+        "NextUpdate": "2026-12-04T01:13:53.815589477Z",
+        "UpdatedAt": "2026-12-03T01:13:53.815589918Z",
+        "DownloadedAt": "2026-12-03T06:20:28.827224996Z"
+      }
+    },
+    "grype": {
+      "db": {
+        "schemaVersion": "v6.1.10",
+        "from": "https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-12-02T00:25:02Z_1796192834.tar.zst?checksum=sha256%3Aa9fa80d51dad02ae5848335942f20fb336eda603972a6af8d81ab5959f96a8db",
+        "built": "2026-12-02T06:27:14Z",
+        "valid": true
+      }
+    }
+  },
+  "kev_catalog": "2026.11.30",
+  "kev_entries": 1810,
+  "images": [
+    "debian-12",
+    "ubuntu-24.04",
+    "ubi-9",
+    "rockylinux-9",
+    "amazonlinux-2023",
+    "alpine-3.20",
+    "distroless-base-debian12",
+    "wolfi-base",
+    "nginx",
+    "postgres-17",
+    "python-3.12-slim",
+    "node-22-slim",
+    "redis-7"
+  ],
+  "labels_per_tool": 5
+}

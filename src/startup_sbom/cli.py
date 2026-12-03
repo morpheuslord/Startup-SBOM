@@ -15,9 +15,11 @@ from typer.exceptions import TyperException
 
 from startup_sbom import __version__
 from startup_sbom.context import ScanOptions
-from startup_sbom.errors import StartupSBOMError, TargetError
+from startup_sbom.errors import InputError, StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
-from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+from startup_sbom.models import Report
+from startup_sbom.policy.cli import ExceptionsOpt, PolicyOpt, PolicyRun
+from startup_sbom.policy.gate import FailOn, Gate
 
 if TYPE_CHECKING:
     from startup_sbom.enrich import Enrichment
@@ -52,6 +54,7 @@ class Format(StrEnum):
     json = "json"
     cyclonedx = "cyclonedx"
     spdx = "spdx"
+    spdx3 = "spdx3"
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
@@ -64,16 +67,6 @@ class Format(StrEnum):
     fixes = "fixes"
 
 
-class FailOn(StrEnum):
-    none = "none"
-    low = "low"
-    medium = "medium"
-    high = "high"
-    critical = "critical"
-    attend = "attend"
-    act = "act"
-
-
 class Mode(StrEnum):
     static = "static"
     chroot = "chroot"
@@ -84,6 +77,13 @@ class CdxSpec(StrEnum):
     v15 = "1.5"
     v16 = "1.6"
     v17 = "1.7"
+
+
+class ConformanceProfile(StrEnum):
+    ntia = "ntia"
+    cisa = "cisa"
+    bsi = "bsi-tr-03183"
+    cra = "cra"
 
 
 def _cache_dir() -> Path | None:
@@ -288,6 +288,8 @@ def scan(
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
+    policy: PolicyOpt = None,
+    exceptions: ExceptionsOpt = None,
     sbom: Annotated[
         Path | None,
         typer.Option(
@@ -300,6 +302,23 @@ def scan(
             dir_okay=False,
         ),
     ] = None,
+    profiles: Annotated[
+        list[ConformanceProfile] | None,
+        typer.Option(
+            "--profile",
+            help=(
+                "Check the SBOM(s) against a conformance profile and write conformance.json "
+                "and conformance.md (repeatable)."
+            ),
+        ),
+    ] = None,
+    profile_strict: Annotated[
+        bool,
+        typer.Option(
+            "--profile-strict",
+            help="Exit 1 when a MUST requirement that an analysed SBOM could meet is not met.",
+        ),
+    ] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
     debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
@@ -310,7 +329,7 @@ def scan(
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
     enrichment = _load_enrichment(ctx, sbom)
-    chosen = _chosen_formats(formats, output, enrichment)
+    chosen = _chosen_formats(formats, output, enrichment, profiles, profile_strict)
     _check_vex(vex_files)
     options = ScanOptions(
         offline=offline,
@@ -339,6 +358,7 @@ def scan(
         result_cache=result_cache,
     )
     err = Console(stderr=True)
+    policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before the scan
     if quiet or live is False:
         display = "none"
     elif live:
@@ -377,14 +397,24 @@ def scan(
         summary = enrichment.attach(report)
         if not quiet:
             err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
+    policy_run.apply(report)
     render_opts = RenderOptions(
         cdx_spec=cdx_spec.value,
         vex_not_affected_unreachable=vex_unreachable_not_affected,
         overlay=enrichment,
     )
     _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose, notes=analyst_notes)
-    if policy_violated(report, fail_on):
-        raise typer.Exit(EXIT_POLICY)
+    _gate(
+        report,
+        chosen,
+        output,
+        render_opts,
+        policy_run,
+        fail_on=fail_on,
+        profiles=profiles,
+        profile_strict=profile_strict,
+        quiet=quiet,
+    )
 
 
 @app.command()
@@ -470,6 +500,25 @@ def rematch(
             dir_okay=False,
         ),
     ] = None,
+    policy: PolicyOpt = None,
+    exceptions: ExceptionsOpt = None,
+    profiles: Annotated[
+        list[ConformanceProfile] | None,
+        typer.Option(
+            "--profile",
+            help=(
+                "Check the SBOM(s) against a conformance profile and write conformance.json "
+                "and conformance.md (repeatable)."
+            ),
+        ),
+    ] = None,
+    profile_strict: Annotated[
+        bool,
+        typer.Option(
+            "--profile-strict",
+            help="Exit 1 when a MUST requirement that an analysed SBOM could meet is not met.",
+        ),
+    ] = False,
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
@@ -488,7 +537,7 @@ def rematch(
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
     enrichment = _load_enrichment(ctx, sbom)
-    chosen = _chosen_formats(formats, output, enrichment)
+    chosen = _chosen_formats(formats, output, enrichment, profiles, profile_strict)
     _check_vex(vex_files)
     options = ScanOptions(
         offline=offline,
@@ -505,23 +554,39 @@ def rematch(
         prefetch_intel=prefetch_intel,
         cvss_impact_gate=not no_cvss_impact_gate,
     )
+    err = Console(stderr=True)
+    policy_run = PolicyRun(policy, exceptions, err)  # invalid files fail before any work
     report = run_rematch(load_report(report_json), options, strict=debug)
     if enrichment is not None:
         summary = enrichment.attach(report)
         if not quiet:
-            Console(stderr=True).print(f"enrich: {summary.text()}", markup=False, highlight=False)
+            err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
+    policy_run.apply(report)
     render_opts = RenderOptions(
         cdx_spec=cdx_spec.value,
         vex_not_affected_unreachable=vex_unreachable_not_affected,
         overlay=enrichment,
     )
     _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose)
-    if policy_violated(report, fail_on):
-        raise typer.Exit(EXIT_POLICY)
+    _gate(
+        report,
+        chosen,
+        output,
+        render_opts,
+        policy_run,
+        fail_on=fail_on,
+        profiles=profiles,
+        profile_strict=profile_strict,
+        quiet=quiet,
+    )
 
 
 def _chosen_formats(
-    formats: list[Format] | None, output: str | None, enrichment: Enrichment | None = None
+    formats: list[Format] | None,
+    output: str | None,
+    enrichment: Enrichment | None = None,
+    profiles: list[ConformanceProfile] | None = None,
+    profile_strict: bool = False,
 ) -> list[Format]:
     """The requested formats (CycloneDX by default with ``--sbom``), checked against ``-o``."""
     chosen = list(dict.fromkeys(formats or ([Format.cyclonedx] if enrichment else [])))
@@ -529,12 +594,49 @@ def _chosen_formats(
         raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
     if output == "-" and chosen[0] is Format.fixes:
         raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
+    if profile_strict and not profiles:
+        raise typer.BadParameter("--profile-strict needs --profile", param_hint="--profile-strict")
+    if profiles and output == "-":
+        raise typer.BadParameter("--profile writes files; use -o DIR", param_hint="--profile")
     missing = [f.value for f in chosen if f.value not in _available_formats()]
     if missing:
         raise typer.BadParameter(
             f"format(s) not available in this installation: {', '.join(missing)}"
         )
     return chosen
+
+
+def _gate(
+    report: Report,
+    chosen: list[Format],
+    output: str | None,
+    render_opts: RenderOptions,
+    policy_run: PolicyRun,
+    *,
+    fail_on: FailOn,
+    profiles: list[ConformanceProfile] | None,
+    profile_strict: bool,
+    quiet: bool,
+) -> None:
+    """Conformance files, the policy verdict and the exit code, after the reports are out."""
+    err = Console(stderr=True)
+    conformance_failed = False
+    if profiles:
+        from startup_sbom.conformance import evaluate
+
+        result = evaluate(
+            report, [p.value for p in profiles], [f.value for f in chosen], render_opts
+        )
+        lines = [f"wrote {p}" for p in result.write(Path(output or "startup-sbom-out"))]
+        conformance_failed = profile_strict and bool(result.strict_failures)
+        if not quiet:
+            lines += result.failure_lines() if profile_strict else []
+            for line in lines:
+                err.print(line, markup=False, highlight=False)
+
+    policy_run.announce(report)
+    if policy_violated(report, fail_on) or conformance_failed:
+        raise typer.Exit(EXIT_POLICY)
 
 
 def _check_vex(vex_files: list[Path] | None) -> None:
@@ -600,7 +702,6 @@ def _load_enrichment(ctx: typer.Context, sbom: Path | None) -> Enrichment | None
             raise typer.BadParameter("enrich needs the SBOM to enrich", param_hint="--sbom")
         return None
     from startup_sbom.enrich import Enrichment
-    from startup_sbom.errors import InputError
 
     try:
         return Enrichment.load(sbom)
@@ -740,18 +841,8 @@ def _print_analyst_notes(notes: list[tuple[str, str]], console: Console) -> None
 
 
 def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
-    """Whether ``report`` reaches the ``--fail-on`` threshold."""
-    level = FailOn(fail_on)
-    if level is FailOn.none:
-        return False
-    if level in (FailOn.attend, FailOn.act):
-        wanted = {SSVCDecision.ACT}
-        if level is FailOn.attend:
-            wanted.add(SSVCDecision.ATTEND)
-        return any(t.ssvc is not None and t.ssvc.decision in wanted for t in report.threats)
-    threshold = Severity(level.value).rank
-    active = (VulnStatus.AFFECTED, VulnStatus.NO_FIX_AVAILABLE, VulnStatus.UNDER_INVESTIGATION)
-    return any(v.severity.rank >= threshold for v in report.vulnerabilities if v.status in active)
+    """Whether ``report`` fails the CI gate: ``--fail-on`` (minus accepted risk) or the policy."""
+    return Gate(fail_on).violated(report)
 
 
 @db_app.command("update")
@@ -840,6 +931,15 @@ def tui(
     run_tui(report_path=report, target=target)
 
 
+def _mount_core_apps() -> None:
+    """Attach the policy and diff commands (their modules hold the logic)."""
+    from startup_sbom.diff.command import diff_cmd
+    from startup_sbom.policy.cli import app as policy_app
+
+    app.add_typer(policy_app, name="policy")
+    app.command("diff")(diff_cmd)
+
+
 def _mount_optional_apps() -> None:
     """Attach subsystem CLIs that may still be absent in partial installs."""
     try:
@@ -856,19 +956,21 @@ def _mount_optional_apps() -> None:
         app.add_typer(ai_app, name="ai", help="AI analysis, MCP and agent servers.")
 
 
+_mount_core_apps()
 _mount_optional_apps()
 
 
 def main() -> None:
     """Console-script entry point with stable exit codes."""
     try:
-        app(standalone_mode=False)
+        # Without standalone mode click *returns* the code of a raised typer.Exit.
+        code = app(standalone_mode=False)
     except typer.Exit as exc:
         sys.exit(exc.exit_code)
     except (typer.Abort, KeyboardInterrupt):
         Console(stderr=True).print("aborted", markup=False)
         sys.exit(130)
-    except TargetError as exc:
+    except TargetError as exc:  # InputError included: both are usage errors
         Console(stderr=True).print(f"error: {exc}", markup=False, highlight=False)
         sys.exit(EXIT_USAGE)
     except StartupSBOMError as exc:
@@ -890,4 +992,4 @@ def main() -> None:
             highlight=False,
         )
         sys.exit(EXIT_INTERNAL)
-    sys.exit(EXIT_OK)
+    sys.exit(code if isinstance(code, int) else EXIT_OK)

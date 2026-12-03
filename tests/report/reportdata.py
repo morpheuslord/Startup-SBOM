@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import jsonschema
+import rdflib
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT4, DRAFT7
+from spdx3_validate.core import check_graph, schema_validator
+from spdx3_validate.spdx_versions import find_version
 
 from startup_sbom.models import (
     SSVC,
@@ -628,3 +632,29 @@ def validate_schema(doc: object, schema_file: str) -> None:
     validator = cls(schema, format_checker=cls.FORMAT_CHECKER, registry=_registry())
     errors = sorted(validator.iter_errors(doc), key=str)
     assert not errors, "\n".join(f"{list(e.absolute_path)}: {e.message[:300]}" for e in errors)
+
+
+@functools.cache
+def _spdx3_shacl() -> rdflib.Graph:
+    graph = rdflib.Graph()
+    graph.parse(SCHEMAS / "spdx-3.0.1-model.ttl", format="turtle")
+    return graph
+
+
+def validate_spdx3(doc: dict[str, Any]) -> None:
+    """Validate an SPDX 3.0.1 document with the official spdx3-validate engine, offline.
+
+    The JSON Schema, SHACL model and JSON-LD context are the official spdx.org files
+    pinned under ``schemas/``; the context is inlined so rdflib never fetches it.
+    """
+    version = find_version(doc["@context"])
+    assert version is not None, doc.get("@context")
+    assert version.pretty == "3.0.1", doc.get("@context")
+    schema = json.loads((SCHEMAS / "spdx-3.0.1.schema.json").read_text(encoding="utf-8"))
+    errors = sorted(schema_validator(schema).iter_errors(doc), key=str)
+    assert not errors, "\n".join(f"{e.json_path}: {e.message[:300]}" for e in errors)
+    context = json.loads((SCHEMAS / "spdx-3.0.1-context.jsonld").read_text(encoding="utf-8"))
+    graph = rdflib.Graph()
+    graph.parse(data=json.dumps({**doc, "@context": context["@context"]}), format="json-ld")
+    shacl = check_graph(graph, _spdx3_shacl(), version, True)
+    assert not shacl, "\n".join(shacl)

@@ -172,3 +172,57 @@ def test_schema_documents_the_inventory() -> None:
     assert {"Inventory", "SupplyChainInventory"} <= set(schema["$defs"])
     inventory = schema["$defs"]["SupplyChainInventory"]["properties"]
     assert {"findings", "vendors", "file_owners", "paths"} <= set(inventory)
+
+
+# --------------------------------------------------------------------------- with diff, profiles
+def _new_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
+    from startup_sbom.models import Severity, Vulnerability
+
+    def one(ctx: object, packages: list[object], http: object) -> list[Vulnerability]:
+        ssh = next(p for p in packages if getattr(p, "name", "") == "openssh-server")
+        return [
+            Vulnerability(
+                id="CVE-2099-0007",
+                package=str(getattr(ssh, "id", "")),
+                package_name="openssh-server",
+                installed_version="1",
+                severity=Severity.HIGH,
+                sources=["osv"],
+            )
+        ]
+
+    monkeypatch.setattr("startup_sbom.vulns.match_vulnerabilities", one)
+
+
+def test_diff_of_a_scan_and_its_rematch(
+    scanned: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    same = tmp_path / "same"
+    args = ["rematch", str(scanned), "--offline", "-q", "-f", "json"]
+    assert runner.invoke(app, [*args, "-o", str(same)]).exit_code == EXIT_OK
+    result = runner.invoke(
+        app, ["diff", str(scanned), str(same / "report.json"), "--fail-on-new", "low"]
+    )
+    assert result.exit_code == EXIT_OK, result.output
+    _new_advisory(monkeypatch)
+    later = tmp_path / "later"
+    assert runner.invoke(app, [*args, "-o", str(later)]).exit_code == EXIT_OK
+    result = runner.invoke(
+        app,
+        ["diff", str(scanned), str(later / "report.json"), "-f", "json", "--fail-on-new", "high"],
+    )
+    assert result.exit_code == EXIT_POLICY, result.output
+    assert "CVE-2099-0007" in result.stdout
+
+
+def test_rematch_writes_conformance_results(scanned: Path, tmp_path: Path) -> None:
+    out = tmp_path / "conf"
+    result = runner.invoke(
+        app,
+        ["rematch", str(scanned), "--offline", "-q", "-f", "cyclonedx", "--profile", "ntia",
+         "-o", str(out)],
+    )  # fmt: skip
+    assert result.exit_code == EXIT_OK, result.output
+    assert (out / "conformance.json").stat().st_size > 0
+    bad = runner.invoke(app, ["rematch", str(scanned), "--profile-strict"])
+    assert bad.exit_code == 2

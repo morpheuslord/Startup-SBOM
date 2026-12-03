@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from startup_sbom.models import Report, Severity, Threat
+from startup_sbom.models import Report, RiskException, Severity, Threat
+from startup_sbom.policy.view import PolicyView
 from startup_sbom.report.graphs import mermaid_chain, one_line
 from startup_sbom.report.native import (
     RenderOptions,
@@ -201,6 +202,76 @@ def _explanations_sections(r: Report) -> list[str]:
     return out
 
 
+def _exception_rows(items: list[RiskException]) -> list[list[str]]:
+    return [
+        [
+            md(" ".join(f"{k}={v}" for k, v in e.match.model_dump(exclude_none=True).items())),
+            md(e.reason, 300),
+            md(e.owner),
+            md(e.approved_by),
+            md(e.ticket or "-"),
+            md(e.expires.isoformat()),
+        ]
+        for e in items
+    ]
+
+
+def policy_section(r: Report) -> list[str]:
+    """The Policy section: verdict, rule matches, accepted risk, expired/unused exceptions."""
+    p = r.policy
+    if p is None:
+        return []
+    out = ["## Policy", "", f"Verdict: **{md(p.verdict.upper())}** (evaluated {p.evaluated_on})"]
+    out += [f"- {md(x, 500)}" for x in p.reasons]
+    out.append("")
+    if p.rules:
+        out += table(
+            ["Rule", "Action", "Matched", "Accepted", "Description"],
+            [
+                [
+                    md(x.id),
+                    md(x.action),
+                    str(len(x.matched)),
+                    str(len(x.accepted)),
+                    md(x.description or "-", 300),
+                ]
+                for x in p.rules
+            ],
+        )
+        out.append("")
+    headers = ["Match", "Reason", "Owner", "Approved by", "Ticket", "Expires"]
+    out += ["### Accepted risk", ""]
+    if p.accepted:
+        out += [
+            "Accepted findings are still reported everywhere; they are only left out of the "
+            "CI gate. VEX output does not mark them `not_affected`.",
+            "",
+            *table(
+                ["Finding", "Kind", "Vulnerability", "Package", "Reason", "Owner", "Expires"],
+                [
+                    [
+                        md(a.finding),
+                        md(a.kind),
+                        md(a.vulnerability or "-"),
+                        md(a.package or "-", 120),
+                        md(a.exception.reason, 300),
+                        md(a.exception.owner),
+                        md(a.exception.expires.isoformat()),
+                    ]
+                    for a in p.accepted
+                ],
+            ),
+        ]
+    else:
+        out.append("No finding is covered by an exception.")
+    out.append("")
+    if p.expired:
+        out += ["### Expired exceptions", "", *table(headers, _exception_rows(p.expired)), ""]
+    if p.unused:
+        out += ["### Unused exceptions", "", *table(headers, _exception_rows(p.unused)), ""]
+    return out
+
+
 def render_markdown(report: Report, options: RenderOptions) -> str:
     """Render the Markdown report."""
     del options
@@ -255,7 +326,13 @@ def render_markdown(report: Report, options: RenderOptions) -> str:
             f"- Highest-scoring chain: {md(top.entry)} → {md(top.goal)} "
             f"(score {top.score:.1f}, {md(top.ssvc_decision.value)})"
         )
+    if r.policy is not None:
+        out.append(
+            f"- Policy verdict: **{md(r.policy.verdict.upper())}**; "
+            f"{len(r.policy.accepted)} finding(s) under accepted risk"
+        )
     out.append("")
+    out += policy_section(r)
 
     # ------------------------------------------------------------- system
     o = r.os
@@ -448,6 +525,7 @@ def render_markdown(report: Report, options: RenderOptions) -> str:
 
     # ------------------------------------------------------------- vulnerabilities
     out += ["## Vulnerabilities", ""]
+    view = PolicyView.of(r)
     if r.vulnerabilities:
         ordered = sorted(
             r.vulnerabilities,
@@ -463,7 +541,8 @@ def render_markdown(report: Report, options: RenderOptions) -> str:
                     "-" if score is None else f"{score:.1f}",
                     md(package_label(pkgs.get(v.package), v.package_name)),
                     md(", ".join(v.fixed_versions) or "-"),
-                    md(status_label(v)),
+                    md(status_label(v))
+                    + (" (accepted risk)" if view.accepted_pair(v.id, v.package) else ""),
                     md(vuln_reachability(r, v, pkg_reach=pkg_reach).value.replace("_", " ")),
                     _pct(v.epss),
                     "yes" if v.kev else "",

@@ -9,6 +9,7 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `json` | `report.json` | The complete native report, validating against the versioned JSON Schema printed by `startup-sbom schema` |
 | `cyclonedx` | `sbom.cdx.json` | CycloneDX 1.5 / 1.6 (default) / 1.7 (`--cdx-spec`), built with cyclonedx-python-lib |
 | `spdx` | `sbom.spdx.json` | SPDX 2.3 JSON document |
+| `spdx3` | `sbom.spdx3.json` | SPDX 3.0.1 JSON-LD with the Software, SimpleLicensing and Security profiles (vulnerabilities, CVSS/EPSS/KEV/SSVC, VEX) |
 | `sarif` | `results.sarif` | SARIF 2.1.0 for GitHub code scanning and other SARIF viewers |
 | `openvex` | `vex.openvex.json` | OpenVEX 0.2.0 |
 | `cdx-vex` | `vex.cdx.json` | Standalone CycloneDX VEX with BOM-Links |
@@ -20,11 +21,22 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `pdf` | `report.pdf` | Typst-rendered PDF (optional extra `startup-sbom[pdf]`) |
 | `fixes` | `fixes/` (a directory) | Reviewable fix artifacts from the minimal fix plan: systemd drop-ins, an Ansible playbook or Dockerfile lines, and a README. Never applied; not available with `-o -`. See [Fix Artifacts](fix-artifacts.md) |
 
+With `--profile ntia|cisa|bsi-tr-03183|cra`, the SBOMs are also checked against that minimum-elements list and `conformance.json` plus `conformance.md` are written; see [Compliance profiles](compliance.md).
+
 Without `-o -`, a Rich console summary is printed as well (`report/console.py`); suppress it with `--quiet`. All files are written atomically. Two streams sit beside the report rather than in it: the `--journal` JSON-lines file of stages, raw operations and digests, and the live analyst's notes printed after the console summary — see [Live Scanning](live-scanning.md).
 
 **CycloneDX** follows what Trivy, Syft/Grype and Dependency-Track consume: exactly one `operating-system` component with dependency edges to every package, purls as bom-refs, services as CycloneDX services with endpoints, and vulnerabilities carrying CVSS ratings, CWEs and EPSS/KEV properties. Threats and attack chains stay in the native report, linked through a `threat-model` external reference. The metadata carries `lifecycles` (`operations` for `host:` and live containers, `post-build` otherwise), the tool's name and version, a timestamp, a deterministic `serialNumber` and `version`. BSI TR-03183 component properties are set only where the scan proves them: `bsi:component:executable` for packages whose code was read as an executable or loaded library, and `bsi:component:filename` / `bsi:component:archive` for Go and Rust binaries; the reasons for the rest are in the [design note](design/enrich.md#c2-cyclonedx-metadata-completeness). With `--sbom IN.json` (or `startup-sbom enrich`) the CycloneDX SBOM is instead merged into a Syft, Trivy or SPDX SBOM you already have: see [Enrich an existing SBOM](enrich.md).
 
 **SPDX** is deliberately a pure inventory — the OS, the container and every package with purl/CPE external refs and `CONTAINS`/`DEPENDS_ON` relationships — because services and threats have no SPDX 2.3 equivalent.
+
+**SPDX 3.0.1** (`-f spdx3`) is a JSON-LD document built from the same inventory as the 2.3 output, so packages, purls, CPEs, suppliers and `dependsOn` edges agree between the two. It declares the `core`, `software`, `simpleLicensing` and `security` profiles:
+
+* the SBOM type is `analyzed` for images, archives and directories, and `deployed` for `host:` and live containers;
+* declared licences are `hasDeclaredLicense` relationships to `LicenseExpression`s; a string that is not a valid SPDX expression becomes a `LicenseRef-` mapped to the verbatim declared text;
+* each vulnerability match is a `hasAssociatedVulnerability` relationship plus one VEX assessment (`affects`, `doesNotAffect`, `fixedIn` or `underInvestigationFor`) decided by the same conservative logic as OpenVEX, and CVSS v2/v3/v4, EPSS, CISA KEV and SSVC assessments when the scan has the data;
+* a VEX status copied from the distribution's advisory is supplied by the distribution, not by Startup-SBOM.
+
+Anything the scan did not observe is left out (absence means "no assertion" in SPDX 3); for example a CVSS entry without a base score, or EPSS without a percentile, is not written. Element IDs are IRIs under `https://github.com/morpheuslord/Startup-SBOM/spdx3/<os>-<uuid>#`, stable for a given scan. The tests validate every variant with the official [spdx3-validate](https://github.com/spdx/spdx3-validate) engine (JSON Schema and SHACL, using the spdx.org 3.0.1 files pinned in `tests/report/schemas/`) and load it with the official [spdx-python-model](https://github.com/spdx/spdx-python-model) bindings.
 
 **SARIF** emits one rule per vulnerability id plus one rule per attack-chain and supply-chain finding kind. Results point at in-image paths relative to `ROOTFS` and carry a stable `primaryLocationLineHash` (the analysed filesystem is not part of the repository). GitHub's limits — 25 000 results/rules per run, 20 tags per rule, 1 000 locations per result — are respected.
 
@@ -75,6 +87,9 @@ The human-readable reports carry two items that come from the threat model and t
 | `inventory.supply_chain.file_owners` | running file → owning `Package.id` |
 | `inventory.supply_chain.paths` | in-image path → canonical path, only where symlinks made them differ |
 | `inventory.supply_chain.stale_packages` | `stale_library` finding id → the packages whose replaced code it found running |
+| `policy` | Result of `--policy` / `--exceptions` (`null` when neither was given): `verdict`, `reasons`, `rules[]` (`id`, `action`, `matched` and `accepted` finding ids), `accepted[]` (finding id, kind, vulnerability, package and the full exception), `expired[]`, `unused[]`, `evaluated_on`, and the path and SHA-256 of each file. See [Policy and exceptions](policy.md) |
+
+Policies, exceptions and [diff](diff.md) key findings on the [stable identifiers](#stable-identifiers) below (`threat-…`, `chain-…`, `SC-…`).
 
 The human reports show such a status as, for example, `not_affected (vendor VEX: Red Hat Product Security)`, or `affected (vendor VEX: … says not_affected; refused, CVE is in KEV)`.
 
@@ -103,7 +118,7 @@ The ids in the native report are derived from content, not from scan order or ti
 | Package | `packages[].id` | the package's purl, e.g. `pkg:deb/debian/openssl@3.0.15-1~deb12u1?arch=amd64&distro=debian-12` | name, version, arch and distro (`purls.package_purl`). A language package found at several locations gets a `file_path` qualifier (or `<purl>#<location>` if the purl cannot be rebuilt) | `pkgdb/*`, `langpkgs/__init__.py` `assign_ids` |
 | Service | `services[].id` | `<init>:<name>`, e.g. `systemd:ssh.service`, `sysv:ssh`, `openrc:sshd`, `runit:<service>`, `s6:<service>`, `supervisord:<program>`, `inittab:<id>` (BusyBox: `inittab:<action>@<id>`, or `<action>-<n>` without an id), `udev:<program path>`, `cron:<file>` or `cron:<file>:<line>`, `systemd:dbus:<bus name>`, `container:entrypoint` | init system and unit or job name | `initsys/*` |
 | Vulnerability | `vulnerabilities[].id` | the advisory's canonical id: the CVE when one is known, otherwise the source's id (OSV, distro or Arch advisory); other ids are in `aliases` | advisory data | `vulns/*` |
-| Threat | `threats[].id` | `threat-<hash>` | one vulnerability in one package | `threat/reverse.py` `_threat_id` |
+| Threat | `threats[].id` | `threat-<hash>` | one vulnerability in one package | `threat/reverse.py` `threat_id_for` |
 | Attack step | `attack_chains[].steps[].id` | `step:<hash>` | the exploit step itself: rule, both states, and the threat id (else the service id, else nothing). The same step has the same id in every chain that uses it | `threat/chains.py` `step_id` |
 | Attack chain | `attack_chains[].id` | `chain-<hash>` | the entry state and the exact path, step by step in order | `threat/chains.py` `_chain_id` |
 | Supply-chain finding | `supply_chain.findings[].id` | `SC-<HASH>` (upper case) | finding kind (e.g. `third_party_repo`, `modified_file`) and its subject (package id, file path or `system`) | `supplychain/provenance.py` `finding_id` |
@@ -148,7 +163,7 @@ Exit codes are stable and designed for CI:
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | The `--fail-on` threshold was reached |
+| `1` | The `--fail-on` threshold was reached, a `fail` policy rule matched, or a risk exception is expired or invalid ([Policy](policy.md)); for `diff`, `--fail-on-new` was reached |
 | `2` | Usage or target error |
 | `3` | Internal error (re-run with `--debug` for the traceback) |
 
@@ -156,5 +171,7 @@ Exit codes are stable and designed for CI:
 
 * **Severity** — `low`, `medium`, `high`, `critical`: exit 1 when any *active* vulnerability (status `affected`, `no_fix_available` or `under_investigation` — fixed and not-affected ones never trigger) reaches the level.
 * **SSVC decision** — `attend` or `act`: exit 1 when any threat's SSVC decision is Act (or Attend, for `--fail-on attend`). This gates on *contextual* urgency rather than raw severity: a critical CVE in an unreachable package will not fail the build, while a medium one in a network-exposed root service may.
+
+Findings covered by a valid risk exception (`--exceptions`) are left out of the gate but stay in every report.
 
 Reports are always written before the policy gate is applied, so CI artefacts (and the SARIF upload in the [GitHub Action](integration.md)) survive a failing gate.

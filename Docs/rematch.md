@@ -32,7 +32,11 @@ startup-sbom rematch inventory/report.json -f json -f sarif -o today/ --fail-on 
 `--no-eol`, `--prefetch-intel`, `--no-cvss-impact-gate`,
 `--vex-unreachable-not-affected`), the output options (`-f`, `-o`, `--cdx-spec`,
 `--sbom` to enrich another tool's SBOM, which defaults to `-f cyclonedx` as in `scan`)
-and `--fail-on`, `-q`, `-v`, `--debug`. VEX is applied at rematch time: pass the same
+the gates (`--fail-on`, `--policy`, `--exceptions`, `--profile`, `--profile-strict`) and
+`-q`, `-v`, `--debug`. A rematch is gated afresh: the policy verdict of the stored report
+is not carried over, so expiring exceptions and new advisories both count. Its
+`report.json` works with [`startup-sbom diff`](diff.md) like any other report, which is a
+quick way to see what changed overnight. VEX is applied at rematch time: pass the same
 `--vex` files to get the same verdicts, or new ones to apply them without re-scanning. Exit codes are the
 same as for `scan`; a file that is not a report of this schema version, or a report
 without an inventory, is a usage error (exit code `2`).
