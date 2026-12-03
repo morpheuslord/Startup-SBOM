@@ -357,7 +357,8 @@ def test_bundle_carries_vendor_vex_for_offline_scans(
     apply_vex(rocky(), [vuln], [pkg], make_http(vexdata.rh_router(), cache=online_cache))
     bundle = tmp_path / "intel.tar.zst"
     manifest = OfflineBundle(online_cache).export(bundle)
-    assert "security.access.redhat.com" in manifest.sources
+    # `sources` maps each cache tree to its file count; the vendor VEX feed must be in it.
+    assert manifest.sources.get("security.access.redhat.com", 0) > 0
 
     air = tmp_path / "air"
     OfflineBundle(air).import_bundle(bundle)

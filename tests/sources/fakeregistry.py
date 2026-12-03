@@ -194,6 +194,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _reply(self, status: int, body: bytes = b"", headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
         for k, v in (headers or {}).items():
+            # Some values echo the request (Location, scopes); never let one split the response.
+            if any(c in k + v for c in "\r\n"):
+                raise ValueError(f"refusing a header with a line break: {k!r}")
             self.send_header(k, v)
         if self.reg.no_length and status == 200:
             self.send_header("Connection", "close")
