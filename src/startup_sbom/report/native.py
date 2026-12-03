@@ -11,12 +11,15 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
+import stat
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
-from startup_sbom.errors import OutputError
+from startup_sbom.errors import InputError, OutputError
 from startup_sbom.models import (
+    SCHEMA_VERSION,
     Activation,
     Coverage,
     Package,
@@ -32,6 +35,8 @@ from startup_sbom.models import (
 SCHEMA_ID = "https://github.com/morpheuslord/Startup-SBOM/schema/report-2.0.json"
 PROJECT_URL = "https://github.com/morpheuslord/Startup-SBOM"
 CDX_SPECS = ("1.5", "1.6", "1.7")
+#: Largest native report read back (TUI, diff, policy check).
+MAX_REPORT_BYTES = 256 * 1024 * 1024
 
 #: Reachability verdicts that place a package on an observed execution path.
 REACHABLE: frozenset[Reachability] = frozenset(set(Reachability) - {Reachability.INSTALLED})
@@ -155,6 +160,44 @@ def json_schema() -> str:
         **{k: v for k, v in schema.items() if k != "title"},
     }
     return json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
+
+
+def load_report(path: Path, max_bytes: int = MAX_REPORT_BYTES) -> Report:
+    """Read and validate a native ``report.json`` (regular file, size-capped).
+
+    Raises :class:`~startup_sbom.errors.InputError` with a readable message.
+    Reports from another major schema version are refused.
+    """
+    path = Path(path).expanduser()
+    try:
+        st = path.stat()
+    except OSError as exc:
+        raise InputError(f"cannot open {path}: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise InputError(f"not a regular file: {path}")
+    if st.st_size > max_bytes:
+        raise InputError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(max_bytes + 1)
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    if len(raw) > max_bytes:
+        raise InputError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
+    try:
+        head = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise InputError(f"{path} is not valid JSON: {exc}") from exc
+    version = (head.get("metadata") or {}).get("schema_version") if isinstance(head, dict) else None
+    if isinstance(version, str) and version.split(".")[0] != SCHEMA_VERSION.split(".")[0]:
+        raise InputError(
+            f"{path} uses report schema {version}; this version reads {SCHEMA_VERSION}.x"
+        )
+    try:
+        return Report.model_validate(head)
+    except ValueError as exc:
+        first = str(exc).splitlines()[:3]
+        raise InputError(f"{path} is not a startup-sbom report: {' '.join(first)}") from exc
 
 
 # --------------------------------------------------------------------------- shared helpers

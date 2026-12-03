@@ -3242,6 +3242,7 @@ dependencies = [
     { name = "platformdirs" },
     { name = "protego" },
     { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -3314,6 +3315,7 @@ requires-dist = [
     { name = "protego", specifier = ">=0.5" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai", "google", "groq", "mistral", "openrouter", "mcp", "duckduckgo"], marker = "extra == 'ai'", specifier = ">=2.55,<3" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "rich", specifier = ">=14" },
     { name = "startup-sbom", extras = ["ai"], marker = "extra == 'agents-server'" },
     { name = "startup-sbom", extras = ["tui", "pdf", "ai", "agents-server"], marker = "extra == 'all'" },

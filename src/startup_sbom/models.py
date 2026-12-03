@@ -8,13 +8,13 @@ and versioned through :data:`SCHEMA_VERSION`.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -866,6 +866,74 @@ class AIAssessment(_Model):
     )
 
 
+# --------------------------------------------------------------------------- policy
+#: Trimmed, non-empty text of bounded length (exception and rule metadata).
+NonEmptyText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+
+
+class ExceptionMatch(_Model):
+    """Which findings an exception covers; every key given must match."""
+
+    id: NonEmptyText | None = None  # finding id: threat-..., chain-..., SC-...
+    vuln: NonEmptyText | None = None  # vulnerability id or alias
+    purl: NonEmptyText | None = None  # package purl; no version = every version
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> ExceptionMatch:
+        if self.id is None and self.vuln is None and self.purl is None:
+            raise ValueError("match needs at least one of: id, vuln, purl")
+        return self
+
+
+class RiskException(_Model):
+    """One accepted risk, as written in the exceptions file."""
+
+    match: ExceptionMatch
+    reason: NonEmptyText
+    owner: NonEmptyText
+    approved_by: NonEmptyText
+    expires: date  # valid through the end of this day (UTC)
+    ticket: NonEmptyText | None = None
+
+
+class AcceptedRisk(_Model):
+    """A finding covered by a valid exception: still reported, not gated."""
+
+    finding: str  # finding id
+    kind: str  # vulnerability | chain | supply_chain | eol
+    vulnerability: str | None = None
+    package: str | None = None
+    exception: RiskException
+
+
+class PolicyRuleResult(_Model):
+    """What one policy rule matched."""
+
+    id: str
+    action: Literal["fail", "warn", "info"]
+    description: str | None = None
+    matched: list[str] = Field(default_factory=list)  # finding ids, accepted ones included
+    accepted: list[str] = Field(default_factory=list)  # matched but covered by an exception
+
+
+class PolicyResult(_Model):
+    """Policy and exception evaluation attached to a report (``--policy``/``--exceptions``)."""
+
+    verdict: Literal["pass", "warn", "fail"] = "pass"
+    evaluated_on: date  # the day expiry was judged against (UTC)
+    policy_file: str | None = None
+    policy_sha256: str | None = None
+    exceptions_file: str | None = None
+    exceptions_sha256: str | None = None
+    rules: list[PolicyRuleResult] = Field(default_factory=list)
+    accepted: list[AcceptedRisk] = Field(default_factory=list)
+    expired: list[RiskException] = Field(default_factory=list)
+    unused: list[RiskException] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)  # why the verdict is not "pass"
+
+
 # --------------------------------------------------------------------------- report
 class TargetInfo(_Model):
     kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | container
@@ -929,6 +997,7 @@ class Report(_Model):
     derivations: list[Derivation] = Field(default_factory=list)
     explanations: Explanations | None = None
     ai: AIAssessment | None = None
+    policy: PolicyResult | None = None  # schema 2.3: --policy / --exceptions results
     warnings: list[str] = Field(default_factory=list)
 
     def package_by_id(self) -> dict[str, Package]:

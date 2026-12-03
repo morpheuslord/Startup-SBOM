@@ -15,6 +15,8 @@ branding:
 #       with:
 #         target: docker-archive:image.tar
 #         fail-on: high
+#         policy: startup-sbom.policy.yaml            # optional policy as code
+#         exceptions: .startup-sbom-exceptions.yaml   # optional risk acceptance
 #
 # Every input reaches the scanner through environment variables and is passed
 # as discrete argv entries; nothing is interpolated into shell source.
@@ -63,6 +65,14 @@ inputs:
     description: "Optional NVD API key (only used when the nvd source is enabled via extra-args --sources)."
     required: false
     default: ""
+  policy:
+    description: "Policy file (startup-sbom.policy.yaml): rules that fail or warn on findings. Empty = no policy."
+    required: false
+    default: ""
+  exceptions:
+    description: "Risk-acceptance file (.startup-sbom-exceptions.yaml). Accepted findings stay in the reports but do not fail the gate; expired or invalid exceptions fail the step."
+    required: false
+    default: ""
 
 outputs:
   sarif-file:
@@ -78,7 +88,7 @@ outputs:
     description: "Directory containing every generated report."
     value: ${{ steps.scan.outputs.output-dir }}
   exit-code:
-    description: "Scanner exit code (0 ok, 1 fail-on threshold reached, 2 usage/target error, 3 internal error)."
+    description: "Scanner exit code (0 ok, 1 fail-on threshold or policy failed, 2 usage/target error, 3 internal error)."
     value: ${{ steps.scan.outputs.exit-code }}
 
 runs:
@@ -103,6 +113,8 @@ runs:
         SS_VERSION: ${{ inputs.version }}
         SS_PYTHON: ${{ inputs.python-version }}
         SS_NVD_API_KEY: ${{ inputs.nvd-api-key }}
+        SS_POLICY: ${{ inputs.policy }}
+        SS_EXCEPTIONS: ${{ inputs.exceptions }}
       run: |
         set -euo pipefail
         set -f  # no globbing while splitting user-supplied lists
@@ -144,6 +156,9 @@ runs:
         case "$SS_OFFLINE" in
           true|True|TRUE|1|yes) args+=(--offline) ;;
         esac
+
+        if [ -n "$SS_POLICY" ]; then args+=(--policy "$SS_POLICY"); fi
+        if [ -n "$SS_EXCEPTIONS" ]; then args+=(--exceptions "$SS_EXCEPTIONS"); fi
 
         if [ -n "$SS_EXTRA_ARGS" ]; then
           IFS=$' \t\n' read -r -a extra <<< "$SS_EXTRA_ARGS"
@@ -190,7 +205,7 @@ runs:
 
         case "$rc" in
           0) ;;
-          1) echo "::warning title=startup-sbom::fail-on threshold '$SS_FAIL_ON' reached" ;;
+          1) echo "::warning title=startup-sbom::fail-on threshold '$SS_FAIL_ON' or the policy failed" ;;
           *) echo "::error title=startup-sbom::scanner exited with code $rc" ;;
         esac
 

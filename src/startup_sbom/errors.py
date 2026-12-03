@@ -45,3 +45,15 @@ class OutputError(StartupSBOMError):
 
 class ScanCancelledError(StartupSBOMError):
     """The scan was cancelled through its cancel event."""
+
+
+class InputError(StartupSBOMError):
+    """A file the user handed in (report, policy, exceptions) is missing or invalid."""
+
+
+class PolicyError(InputError):
+    """The policy file is unreadable or invalid (a usage error)."""
+
+
+class ExceptionsError(InputError):
+    """The exceptions file is unreadable or invalid (fails the run like a policy breach)."""
