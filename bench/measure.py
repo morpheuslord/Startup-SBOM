@@ -40,7 +40,7 @@ class PeakRssSampler(threading.Thread):
         self.status = Path(f"/proc/{pid}/status")
         self.interval = interval
         self.peak_kb: int | None = None
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     @staticmethod
     def parse_hwm(status_text: str) -> int | None:
@@ -53,18 +53,18 @@ class PeakRssSampler(threading.Thread):
         return None
 
     def run(self) -> None:
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 value = self.parse_hwm(self.status.read_text(encoding="utf-8"))
             except OSError:
                 return  # the process is gone
             if value is not None:  # a zombie has no VmHWM line: keep the last reading
                 self.peak_kb = value
-            self._stop.wait(self.interval)
+            self._halt.wait(self.interval)
 
     def finish(self) -> float | None:
         """Stop sampling and return the peak in MiB."""
-        self._stop.set()
+        self._halt.set()
         self.join(timeout=5)
         return round(self.peak_kb / 1024, 1) if self.peak_kb else None
 

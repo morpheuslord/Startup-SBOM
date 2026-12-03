@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -9,6 +10,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+# CI sets FORCE_COLOR for readable logs; CLI output under test must stay plain text,
+# exactly as it is when the suite runs in a terminal-less local shell.
+os.environ.pop("FORCE_COLOR", None)
 
 from fsbuilder import Spec, build_dir, build_tar
 from startup_sbom.context import ScanContext, ScanOptions
