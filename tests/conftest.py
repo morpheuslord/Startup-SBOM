@@ -11,13 +11,20 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-# CI sets FORCE_COLOR for readable logs; CLI output under test must stay plain text,
-# exactly as it is when the suite runs in a terminal-less local shell.
-os.environ.pop("FORCE_COLOR", None)
-
 from fsbuilder import Spec, build_dir, build_tar
 from startup_sbom.context import ScanContext, ScanOptions
 from startup_sbom.rootfs import DirectoryRootFS, LayerBlob, LayeredTarRootFS, RootFS
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep CLI output under test plain text, as in a terminal-less local shell.
+
+    CI forces colour for readable logs (FORCE_COLOR, and Typer also treats
+    GITHUB_ACTIONS and PY_COLORS as "force a terminal" when it is imported). This
+    runs before any test module imports Typer.
+    """
+    for var in ("FORCE_COLOR", "GITHUB_ACTIONS", "PY_COLORS"):
+        os.environ.pop(var, None)
 
 
 @pytest.fixture
