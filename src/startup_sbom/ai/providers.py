@@ -5,6 +5,11 @@ strings per provider.  Prices are USD per million tokens (standard tier, October
 2026); ``verified`` says whether the price was checked against the provider's own
 pricing page or model reference (the rest come from genai-prices / OpenRouter).
 
+Enterprise routes (``bedrock``, ``azure``, ``google-cloud``) keep data inside the
+customer's own cloud account.  They authenticate through the cloud SDK's standard
+credential chain, are never auto-detected or used as a fallback, and never fall back
+to a public provider themselves (see :class:`ProviderFactory`).
+
 Nothing here imports pydantic-ai at module import time.
 """
 
@@ -19,6 +24,7 @@ from startup_sbom.ai import AIConfigError, require
 
 if TYPE_CHECKING:
     from pydantic_ai.models import Model
+    from pydantic_ai.providers import Provider
 
 Profile = Literal["cheap", "balanced", "quality"]
 PROFILES: Final[tuple[Profile, ...]] = ("cheap", "balanced", "quality")
@@ -32,7 +38,21 @@ PRIORITY: Final[tuple[str, ...]] = (
     "mistral",
     "openrouter",
     "ollama",
+    # enterprise routes: listed for completeness, only ever used when chosen explicitly
+    "bedrock",
+    "azure",
+    "google-cloud",
 )
+
+#: Friendlier ``--provider`` spellings for the enterprise routes.
+ALIASES: Final[dict[str, str]] = {
+    "aws": "bedrock",
+    "aws-bedrock": "bedrock",
+    "azure-openai": "azure",
+    "vertex": "google-cloud",
+    "vertex-ai": "google-cloud",
+    "google-vertex": "google-cloud",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +77,10 @@ class ProviderInfo:
     thinking: Mapping[Profile, str | bool | None] = field(default_factory=dict)
     cache: bool = False  # library-managed prompt caching worth enabling
     note: str = ""
+    #: ``False`` for enterprise routes: never auto-detected, never a fallback, no fallbacks
+    auto: bool = True
+    #: How the credentials are found (shown by ``ai providers`` and in the docs)
+    auth: str = ""
 
 
 PROVIDERS: Final[dict[str, ProviderInfo]] = {
@@ -134,6 +158,57 @@ PROVIDERS: Final[dict[str, ProviderInfo]] = {
         },
         note="local, OpenAI-compatible endpoint (e.g. http://localhost:11434/v1); private",
     ),
+    "bedrock": ProviderInfo(
+        "bedrock",
+        (
+            "AWS_BEARER_TOKEN_BEDROCK",
+            "AWS_PROFILE",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_WEB_IDENTITY_TOKEN_FILE",
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+        ),
+        {
+            "cheap": "bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "balanced": "bedrock:us.anthropic.claude-sonnet-5",
+            "quality": "bedrock:us.anthropic.claude-opus-5",
+        },
+        note="AWS Bedrock in your account; pick another inference profile (eu., apac.) "
+        "with --model; needs the 'ai-bedrock' extra",
+        auto=False,
+        auth="boto3 default chain (env keys, AWS_PROFILE/SSO, web identity, ECS/EC2 role) "
+        "or AWS_BEARER_TOKEN_BEDROCK; region from AWS_REGION / AWS_DEFAULT_REGION",
+    ),
+    "azure": ProviderInfo(
+        "azure",
+        ("AZURE_OPENAI_ENDPOINT",),
+        {
+            "cheap": "azure:gpt-6-luna",
+            "balanced": "azure:gpt-6-sol",
+            "quality": "azure:gpt-6-sol",
+        },
+        {"cheap": "low", "balanced": "medium", "quality": "high"},
+        note="model id = your deployment name (defaults assume deployments named after "
+        "the model); Entra ID needs the 'ai-azure' extra",
+        auto=False,
+        auth="AZURE_OPENAI_API_KEY, else Microsoft Entra ID through azure-identity's "
+        "DefaultAzureCredential; endpoint AZURE_OPENAI_ENDPOINT, version OPENAI_API_VERSION",
+    ),
+    "google-cloud": ProviderInfo(
+        "google-cloud",
+        ("GOOGLE_CLOUD_PROJECT",),
+        {
+            "cheap": "google-cloud:gemini-3.1-flash-lite",
+            "balanced": "google-cloud:gemini-3.8-flash",
+            "quality": "google-cloud:gemini-3.1-pro-preview",
+        },
+        {"cheap": "low", "balanced": "medium", "quality": "high"},
+        note="Vertex AI in your project; API keys are never used for this route",
+        auto=False,
+        auth="Google Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS, "
+        "gcloud auth application-default login, workload identity); project "
+        "GOOGLE_CLOUD_PROJECT, region GOOGLE_CLOUD_LOCATION (default us-central1)",
+    ),
 }
 
 #: Known model prices.  Models not listed here can still be used via ``--model``.
@@ -175,6 +250,28 @@ PRICES: Final[dict[str, ModelPrice]] = {
     # Ollama (local)
     "ollama:granite4.1:8b": ModelPrice(0.0, 0.0, None, 128_000, verified=True, note="local"),
     "ollama:qwen3.8:27b": ModelPrice(0.0, 0.0, None, 256_000, verified=True, note="local"),
+    # Enterprise routes: first-party list prices assumed; check your cloud contract
+    "bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0": ModelPrice(
+        1.0, 5.0, 0.10, 200_000, note="assumed equal to Anthropic's list price"
+    ),
+    "bedrock:us.anthropic.claude-sonnet-5": ModelPrice(
+        2.0, 10.0, 0.20, 1_000_000, note="assumed equal to Anthropic's list price"
+    ),
+    "bedrock:us.anthropic.claude-opus-5": ModelPrice(
+        5.0, 25.0, 0.50, 1_000_000, note="assumed equal to Anthropic's list price"
+    ),
+    "azure:gpt-6-luna": ModelPrice(
+        0.10, 0.50, 0.01, 1_050_000, note="assumed equal to OpenAI's list price"
+    ),
+    "azure:gpt-6-sol": ModelPrice(
+        2.0, 10.0, None, 1_050_000, note="assumed equal to OpenAI's list price"
+    ),
+    "google-cloud:gemini-3.1-flash-lite": ModelPrice(
+        0.25, 1.50, None, 1_000_000, note="assumed equal to the Gemini API price"
+    ),
+    "google-cloud:gemini-3.8-flash": ModelPrice(
+        0.75, 3.75, None, 1_000_000, note="assumed equal to the Gemini API price"
+    ),
 }
 
 
@@ -205,8 +302,8 @@ def available_providers(env: Mapping[str, str] | None = None) -> dict[str, bool]
 
 
 def detect_provider(env: Mapping[str, str] | None = None) -> str | None:
-    """The first configured provider in :data:`PRIORITY`, or ``None``."""
-    return next((n for n, ok in available_providers(env).items() if ok), None)
+    """The first configured auto-detectable provider in :data:`PRIORITY`, or ``None``."""
+    return next((n for n, ok in available_providers(env).items() if ok and PROVIDERS[n].auto), None)
 
 
 def provider_of(model: str) -> str:
@@ -255,6 +352,7 @@ def resolve(
             raise AIConfigError(f"--model {model!r} does not belong to --provider {provider!r}")
         return ModelChoice(prov, model, model, prof, explicit=True)
     available = available_providers(env)
+    provider = ALIASES.get(provider, provider) if provider else provider
     if provider:
         if provider not in PROVIDERS:
             raise AIConfigError(
@@ -265,15 +363,17 @@ def resolve(
     else:
         detected = detect_provider(env)
         if detected is None:
-            keys = ", ".join(k for n in PRIORITY for k in PROVIDERS[n].env)
+            keys = ", ".join(k for n in PRIORITY if PROVIDERS[n].auto for k in PROVIDERS[n].env)
             raise AIConfigError(f"no AI provider configured: set one of {keys} or pass --model")
         chosen = detected
     orch_tier, spec_tier = _tiers(prof)
     info = PROVIDERS[chosen]
     fallbacks: tuple[str, ...] = ()
-    if fallback:
+    if fallback and info.auto:  # an enterprise route never spills data to another provider
         fallbacks = tuple(
-            PROVIDERS[n].profiles[orch_tier] for n in PRIORITY if n != chosen and available[n]
+            PROVIDERS[n].profiles[orch_tier]
+            for n in PRIORITY
+            if n != chosen and available[n] and PROVIDERS[n].auto
         )
     return ModelChoice(
         chosen, info.profiles[orch_tier], info.profiles[spec_tier], prof, fallbacks=fallbacks
@@ -346,20 +446,116 @@ def max_price(models: tuple[str, ...]) -> ModelPrice | None:
     return max(prices, key=lambda p: (p.output, p.input))
 
 
-def build_model(model: str, *, fallbacks: tuple[str, ...] = ()) -> Model:
+class ProviderFactory:
+    """Builds pydantic-ai providers; the enterprise routes get the cloud SDK's standard
+    credential chain wired in explicitly instead of pydantic-ai's environment guessing.
+
+    ``http_client`` replaces the HTTP transport of the Azure and Vertex routes (tests
+    pass a mock transport there); Bedrock talks through boto3.
+    """
+
+    AZURE_SCOPE = "https://cognitiveservices.azure.com/.default"
+    AZURE_API_VERSION = "2024-10-21"
+
+    def __init__(
+        self, env: Mapping[str, str] | None = None, *, http_client: Any | None = None
+    ) -> None:
+        self.env = env
+        self.http_client = http_client
+
+    def __call__(self, name: str) -> Provider[Any]:
+        if name == "bedrock":
+            return self.bedrock()
+        if name in ("azure", "azure-responses"):
+            return self.azure()
+        if name == "google-cloud":
+            return self.google_cloud()
+        from pydantic_ai.providers import infer_provider
+
+        return infer_provider(name)
+
+    def _get(self, key: str) -> str | None:
+        return _env(self.env).get(key) or None
+
+    def bedrock(self) -> Provider[Any]:
+        require("boto3", hint="pip install 'startup-sbom[ai-bedrock]'")
+        from pydantic_ai.providers.bedrock import BedrockProvider
+
+        region = self._get("AWS_REGION") or self._get("AWS_DEFAULT_REGION")
+        if region is None:
+            raise AIConfigError("bedrock needs a region: set AWS_REGION or AWS_DEFAULT_REGION")
+        profile = self._get("AWS_PROFILE")
+        token = self._get("AWS_BEARER_TOKEN_BEDROCK")
+        if token is not None:
+            return BedrockProvider(api_key=token, region_name=region, profile_name=profile)
+        # no keys passed: boto3 resolves env keys, profiles/SSO, web identity and roles
+        return BedrockProvider(region_name=region, profile_name=profile)
+
+    def azure(self) -> Provider[Any]:
+        from pydantic_ai.providers.azure import AzureProvider
+
+        endpoint = self._get("AZURE_OPENAI_ENDPOINT")
+        if endpoint is None:
+            raise AIConfigError(
+                "azure needs AZURE_OPENAI_ENDPOINT (https://<resource>.openai.azure.com)"
+            )
+        version = self._get("OPENAI_API_VERSION") or self.AZURE_API_VERSION
+        key = self._get("AZURE_OPENAI_API_KEY")
+        if key is not None:
+            return AzureProvider(
+                azure_endpoint=endpoint,
+                api_version=version,
+                api_key=key,
+                http_client=self.http_client,
+            )
+        identity = require(
+            "azure.identity",
+            hint="pip install 'startup-sbom[ai-azure]', or set AZURE_OPENAI_API_KEY",
+        )
+        from openai import AsyncAzureOpenAI
+
+        tokens = identity.get_bearer_token_provider(
+            identity.DefaultAzureCredential(), self.AZURE_SCOPE
+        )
+        client = AsyncAzureOpenAI(
+            azure_endpoint=endpoint,
+            api_version=version,
+            azure_ad_token_provider=tokens,
+            http_client=self.http_client,
+        )
+        return AzureProvider(openai_client=client)
+
+    def google_cloud(self) -> Provider[Any]:
+        from pydantic_ai.providers.google_cloud import GoogleCloudProvider
+
+        # an explicit location forces Application Default Credentials: an API key in the
+        # environment (Gemini API / express mode) is never used for this route
+        return GoogleCloudProvider(
+            project=self._get("GOOGLE_CLOUD_PROJECT"),
+            location=self._get("GOOGLE_CLOUD_LOCATION") or "us-central1",
+            http_client=self.http_client,
+        )
+
+
+def build_model(
+    model: str, *, fallbacks: tuple[str, ...] = (), factory: ProviderFactory | None = None
+) -> Model:
     """Instantiate a pydantic-ai model (with a FallbackModel chain when given)."""
     models_mod = require("pydantic_ai.models")
     if model == "test":
         from pydantic_ai.models.test import TestModel
 
         return TestModel()
+    make = factory or ProviderFactory()
     try:
-        primary: Model = models_mod.infer_model(model)
+        primary: Model = models_mod.infer_model(model, provider_factory=make)
         if not fallbacks:
             return primary
         from pydantic_ai.models.fallback import FallbackModel
 
-        return FallbackModel(primary, *(models_mod.infer_model(m) for m in fallbacks))
+        return FallbackModel(
+            primary, *(models_mod.infer_model(m, provider_factory=make) for m in fallbacks)
+        )
     except AIConfigError:
         raise
     except Exception as exc:  # provider SDK missing, key missing, unknown model ...

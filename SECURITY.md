@@ -137,17 +137,40 @@ The scanned target (directory, archive, image or container) is **untrusted input
     precondition fails, `--mode chroot` warns and `--mode auto` silently falls back to
     static analysis; both record the reason as a coverage limitation. Probe output is
     parsed as untrusted text with bounded parsers.
-11. **Live analyst data flow.** `--ai-live` (opt-in, `ai` extra, refused with
-    `--offline`) sends data to the LLM provider you configured, and nowhere else. Per
-    pipeline stage it sends the stage title, the stage digest (a summary sentence and
-    its key numbers, which can include service ids, executable paths, package names and
-    vulnerability ids) and at most the 12 most recent raw-operation lines (for example
-    file paths, package-database names, the host and path of vulnerability lookups and
-    sandboxed command lines), cleaned, size-capped and fenced as untrusted data, plus the
-    analyst's earlier conversation in the same scan. It never sends file contents,
-    container environment values or the report itself. The analyst has no tools, its
-    output is display-only and never written into the report, and `--ai-budget` (default
-    USD 0.10) caps its spend.
+11. **AI data flow.** The AI features are opt-in (`ai` extra; `scan --ai` and
+    `--ai-live` are refused with `--offline`). They send data to the one LLM provider you configured and nowhere else
+    (plus DuckDuckGo for the optional web-search tool, which only receives the model's
+    query).
+    - *Live analyst* (`--ai-live`): per pipeline stage, the stage title, the stage
+      digest (a summary sentence and its key numbers, which can include service ids,
+      executable paths, package names and vulnerability ids) and at most the 12 most
+      recent raw-operation lines (for example file paths, package-database names, the
+      host and path of vulnerability lookups and sandboxed command lines), cleaned,
+      size-capped and fenced as untrusted data, plus the analyst's earlier conversation
+      in the same scan. It has no tools, its output is display-only and never written
+      into the report, and `--ai-budget` (default USD 0.10) caps its spend.
+    - *Assessment* (`--ai`, `ai analyze`): whatever the model asks for through the
+      read-only report tools (summary, threats, chains, packages, services, supply-chain
+      findings, prefetched intel, fix plan), paged and size-capped. `--max-cost` caps it.
+    - Neither ever sends file contents, container environment values or the report file
+      itself. `--ai-redact paths|packages|all` masks file paths and/or package names,
+      purls and CPEs with per-run keyed tokens before anything is sent, and unmasks the
+      answer locally; with `packages` the live analyst gets stage titles and numbers only.
+
+    Where the data goes, per provider:
+
+    | Provider | Destination | Credentials (never logged or written to reports) |
+    |---|---|---|
+    | `anthropic`, `openai`, `google`, `groq`, `mistral`, `openrouter` | the vendor's public API | the vendor's API key variable |
+    | `ollama` | the endpoint in `OLLAMA_BASE_URL` (normally this machine) | none |
+    | `bedrock` | `bedrock-runtime.<region>.amazonaws.com` in your AWS account; the cross-region inference profile in the model id (`us.`, `eu.`, `apac.`) decides which regions may serve it | boto3 credential chain (keys, profile/SSO, web identity, task/instance role) or `AWS_BEARER_TOKEN_BEDROCK`; SigV4-signed |
+    | `azure` | your Azure OpenAI resource at `AZURE_OPENAI_ENDPOINT` | `AZURE_OPENAI_API_KEY` or a Microsoft Entra ID token from `DefaultAzureCredential` |
+    | `google-cloud` | `<location>-aiplatform.googleapis.com` for your project (`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`) | Application Default Credentials only; API keys are never used on this route |
+
+    The three cloud routes are never auto-detected, never used as a fallback for another
+    provider, and never fall back to another provider, so a scan configured for your
+    cloud account cannot spill to a public API. Provider-side retention and training
+    terms are the provider's and your contract's; this tool does not change them.
 
 ### What it does not protect against
 

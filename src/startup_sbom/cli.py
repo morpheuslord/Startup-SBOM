@@ -14,6 +14,7 @@ from rich.console import Console
 from typer.exceptions import TyperException
 
 from startup_sbom import __version__
+from startup_sbom.ai.redact import RedactMode
 from startup_sbom.context import ScanOptions
 from startup_sbom.errors import StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
@@ -280,6 +281,14 @@ def scan(
         float,
         typer.Option("--ai-budget", min=0.0, help="Live analyst spending cap in USD."),
     ] = 0.10,
+    ai_redact: Annotated[
+        RedactMode | None,
+        typer.Option(
+            "--ai-redact",
+            help="Mask file paths, package identities or both before anything is sent "
+            "to the AI provider (--ai and --ai-live).",
+        ),
+    ] = None,
     ca_bundle: CaBundleOpt = None,
     system_trust: SystemTrustOpt = False,
     no_cvss_impact_gate: Annotated[
@@ -358,6 +367,7 @@ def scan(
             ai_provider=ai_provider,
             ai_model=ai_model,
             ai_budget=ai_budget,
+            ai_redact=ai_redact,
             strict=debug,
             display=display,
         )
@@ -373,6 +383,7 @@ def scan(
             profile=ai_profile,
             audience=ai_audience,
             max_cost=ai_max_cost,
+            redact=ai_redact,
         )
 
     render_opts = RenderOptions(
@@ -415,6 +426,7 @@ def _scan_with_dashboard(
     ai_budget: float,
     strict: bool,
     display: str = "auto",
+    ai_redact: RedactMode | None = None,
 ) -> tuple[Report, list[tuple[str, str]]]:
     """Run the scan behind the live dashboard, optionally narrated by the live analyst."""
     from startup_sbom.dashboard import ScanDashboard
@@ -433,6 +445,7 @@ def _scan_with_dashboard(
                 provider=ai_provider,
                 model=ai_model,
                 max_cost_usd=ai_budget,
+                redact=ai_redact,
             )
         except StartupSBOMError as exc:
             raise typer.BadParameter(str(exc), param_hint="--ai-live") from exc
@@ -478,6 +491,7 @@ def _ai_assessment(
     profile: str,
     audience: str,
     max_cost: float,
+    redact: RedactMode | None = None,
 ) -> None:
     """Run the post-scan AI assessment into ``report.ai``; a failure never sinks the scan."""
     from rich.text import Text
@@ -502,6 +516,7 @@ def _ai_assessment(
             audience=audience,
             max_cost_usd=max_cost if max_cost > 0 else None,
             stream=note,
+            redact=redact,
         )
     except StartupSBOMError as exc:
         message = f"AI assessment failed: {exc}"

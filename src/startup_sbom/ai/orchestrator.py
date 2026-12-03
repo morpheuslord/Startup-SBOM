@@ -39,6 +39,7 @@ from startup_sbom.ai.providers import (
     model_settings,
     resolve,
 )
+from startup_sbom.ai.redact import RedactMode, Redactor
 from startup_sbom.ai.registry import AgentRegistry, AgentSpec, build_registry
 from startup_sbom.ai.tools import AgentDeps, report_toolset, untrusted
 from startup_sbom.models import (
@@ -205,7 +206,7 @@ def _delegate(
             deps.note(f"<- {spec.name} failed: {type(exc).__name__}")
             deps.delegations.append({"agent": spec.name, "source": spec.source, "error": str(exc)})
             return untrusted(
-                {"agent": spec.name, "error": clean(str(exc), max_len=300)},
+                deps.index.outbound({"agent": spec.name, "error": clean(str(exc), max_len=300)}),
                 source=f"agent:{spec.name}",
             )
         data = output.model_dump(mode="json") if isinstance(output, BaseModel) else output
@@ -215,13 +216,15 @@ def _delegate(
         )
         deps.note(f"<- {spec.name} ({len(issues)} grounding issue(s))")
         return untrusted(
-            {
-                "agent": spec.name,
-                "source": spec.source,
-                "trusted": spec.trusted,
-                "result": sanitize(data, max_str=4_000),
-                "grounding_issues": [i.render() for i in issues[:30]],
-            },
+            deps.index.outbound(
+                {
+                    "agent": spec.name,
+                    "source": spec.source,
+                    "trusted": spec.trusted,
+                    "result": sanitize(data, max_str=4_000),
+                    "grounding_issues": [i.render() for i in issues[:30]],
+                }
+            ),
             source=f"agent:{spec.name}",
         )
 
@@ -417,8 +420,12 @@ async def analyze_async(
     plugins: Collection[str] = (),
     remote_agents: Iterable[str] = (),
     limits: CostGuard | None = None,
+    redact: RedactMode | str | None = None,
 ) -> AIAssessment:
     """Run the orchestrator over ``report`` and return a grounded :class:`AIAssessment`.
+
+    ``redact`` (``paths`` | ``packages`` | ``all``) masks those values in everything sent
+    to the model and restores them in the returned assessment (see :mod:`.redact`).
 
     ``web_search`` controls the optional DuckDuckGo tool: ``None`` enables it when the
     scan was online and the extra is installed, and it is always off for offline scans.
@@ -428,7 +435,8 @@ async def analyze_async(
 
     if audience not in prompts.AUDIENCE:
         raise AIConfigError(f"unknown audience {audience!r} (technical | executive)")
-    index = ReportIndex(report)
+    redactor = Redactor(redact, report.packages) if redact else None
+    index = ReportIndex(report, redactor=redactor)
     if models is None:
         models = ModelSet.from_choice(resolve(provider=provider, model=model, profile=profile))
     if registry is None:
@@ -487,6 +495,8 @@ async def analyze_async(
         usage=usage_dict(usage, guard),
         extra_caveats=caveats,
     )
+    if redactor is not None:
+        assessment = redactor.restore_model(assessment)
     deps.note(
         f"done: grounding {'passed' if assessment.grounding.passed else 'FLAGGED'}, "
         f"{int(usage.requests)} request(s)"
@@ -505,6 +515,7 @@ def analyze(
     max_cost_usd: float | None = 1.0,
     stream: Callable[[str], None] | None = None,
     web_search: bool | None = None,
+    redact: RedactMode | str | None = None,
 ) -> AIAssessment:
     """Synchronous AI analysis of ``report`` (see :func:`analyze_async`).
 
@@ -524,6 +535,7 @@ def analyze(
                 max_cost_usd=max_cost_usd,
                 stream=stream,
                 web_search=web_search,
+                redact=redact,
                 plugins=_split_env(PLUGINS_ENV),
                 remote_agents=_split_env(REMOTE_ENV),
             )
