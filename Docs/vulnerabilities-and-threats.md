@@ -90,7 +90,7 @@ The reason is recorded in each threat's evidence (`attacker state: local → loc
 
 ## Attack chains
 
-`threat/rules.py` is a forward-chaining rule set over a `FactBase` extracted from the report (threats, services, privileged binaries, the kernel, container posture, writable units, blast-radius edges). Each rule yields edges in the privilege lattice `remote → local:<user> → root → container_escape/host → persistence`:
+`threat/rules.py` is a forward-chaining rule set over a `FactBase` extracted from the report (threats, services, privileged binaries, the kernel, container posture, writable units, blast-radius edges, cloud identity hints). Each rule yields edges in the privilege lattice `remote → local:<user> → root → container_escape/host → persistence`, plus `root → cloud_credentials`:
 
 | Rule | Edge |
 |---|---|
@@ -105,6 +105,9 @@ The reason is recorded in each threat's evidence (`attacker state: local → loc
 | R10 | Supply-chain compromise propagating along code-loading edges |
 | R11 | Persistence establishment |
 | R12 | Hardening that prunes an edge or downgrades its likelihood (multiplicative) |
+| R13 | Cloud credentials reachable from root: cloud-init recorded a cloud instance, a cloud agent is installed, or credential files are present (never for container scans) |
+
+R13 is where a cross-account path continues: its chains end in the goal `cloud_credentials`, the step uses ATT&CK T1552.005 (instance metadata API) on a cloud instance or T1552.001 (credentials in files) when only credential files were found, and the evidence names the instance id, agents and file paths that triggered it. The facts come from the report's [identity hints](outputs.md#native-report-schema-23); credential files are checked for presence only. Chains that do not reach the cloud keep their ids, because R13 only adds new chains. Every chain also carries `terminal_privilege`: the strongest privilege it passes through (`user`, `root`, `container_escape` or `host`), so a chain ending in `persistence` or `cloud_credentials` still says what the attacker held on the machine. See [cloudg exchange](design/cloudg-exchange.md).
 
 R3, R4, R5 and R7 fire only for threats whose post-condition is `root`, that grant control or escalate privilege, and whose attack vector is local (or unknown). R5 requires evidence that the privileged binary actually maps the vulnerable library: a recorded link edge from its closure, or — only when no closure could be recorded (link analysis off or the binary unreadable) — the C library/loader package itself (`libc6`, `glibc`, `musl`), which every dynamically linked program maps. A setuid binary merely being present on the system is not enough.
 

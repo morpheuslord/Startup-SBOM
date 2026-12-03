@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -160,6 +160,20 @@ class SSVCDecision(StrEnum):
     ACT = "Act"
 
 
+class TerminalPrivilege(StrEnum):
+    """Strongest privilege an attack chain leaves the attacker holding (weakest first).
+
+    A fixed vocabulary for consumers such as cloudg: chain goals like
+    ``persistence`` or ``cloud_credentials`` are outcomes, not privileges, so a
+    chain ending there still reports the privilege it passed through.
+    """
+
+    USER = "user"  # an unprivileged local account
+    ROOT = "root"
+    CONTAINER_ESCAPE = "container_escape"
+    HOST = "host"
+
+
 # --------------------------------------------------------------------------- system
 class EOLInfo(_Model):
     product: str
@@ -220,6 +234,29 @@ class ContainerInfo(_Model):
     ipc_mode: str | None = None
     port_bindings: list[str] = Field(default_factory=list)
     readonly_rootfs: bool | None = None
+
+
+class IdentityHints(_Model):
+    """Who the scanned system is, so other tools can join the report to their inventory.
+
+    Every field is a hint read from the target (or from how it was acquired); none
+    is verified against the cloud.  Credential files are only checked for presence;
+    their contents are never read.
+    """
+
+    cloud_provider: str | None = None  # aws | gcp | azure | oracle | alibaba | openstack | ...
+    instance_id: str | None = None  # cloud-init instance id, e.g. i-0abc...
+    account_id: str | None = None  # cloud account / project, when instance data records it
+    region: str | None = None
+    availability_zone: str | None = None
+    cloud_image_id: str | None = None  # provider image id, e.g. ami-0abc...
+    image_id: str | None = None  # image name the build recorded (/etc/image-id, IMAGE_ID=...)
+    image_version: str | None = None
+    image_digest: str | None = None  # OCI manifest digest (container and image targets)
+    image_reference: str | None = None  # image name as acquired (container and image targets)
+    cloud_agents: list[str] = Field(default_factory=list)  # amazon-ssm-agent, waagent, ...
+    credential_files: list[str] = Field(default_factory=list)  # presence only, never read
+    evidence: list[str] = Field(default_factory=list)  # in-image paths the hints came from
 
 
 # --------------------------------------------------------------------------- packages
@@ -518,6 +555,7 @@ class AttackChain(_Model):
     mitigated: bool = False
     narrative: str
     explanation: Explanation | None = None
+    terminal_privilege: TerminalPrivilege | None = None  # None only in pre-2.3 reports
 
 
 # --------------------------------------------------------------------------- supply chain
@@ -916,6 +954,7 @@ class Report(_Model):
     metadata: ScanMetadata
     os: OSInfo = Field(default_factory=OSInfo)
     container: ContainerInfo | None = None
+    identity: IdentityHints | None = None
     summary: Summary = Field(default_factory=Summary)
     packages: list[Package] = Field(default_factory=list)
     services: list[Service] = Field(default_factory=list)

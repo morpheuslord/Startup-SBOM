@@ -41,9 +41,21 @@ The human-readable reports carry two items that come from the threat model and t
 * **Trigger column.** The threat tables of the console, Markdown and HTML reports have a *Trigger* column with each threat's strongest trigger — `kind subject (fired by)`, plus `+N` when there are more, e.g. `setuid /usr/bin/passwd (local user) +2` or `boot systemd:ssh.service (network)` — and `none` when nothing on the system runs the vulnerable code. See [Triggers](vulnerabilities-and-threats.md#triggers).
 * **Analysis mode.** The coverage section starts with an *Analysis mode* line: `static`, or `chroot (sandboxed probes: loader, packages, systemd)` when [chroot mode](chroot-mode.md) ran.
 
+## Native report schema 2.3
+
+`metadata.schema_version` is `2.3`. Compared with 2.2 it adds two optional fields; 2.2 reports still load.
+
+| Field | Meaning |
+|---|---|
+| `identity` | Identity hints for joining the report to cloud or registry inventory, or `null` when the target gave none: `cloud_provider`, `instance_id`, `account_id`, `region`, `availability_zone`, `cloud_image_id`, `image_id`, `image_version`, `image_digest`, `image_reference`, `cloud_agents`, `credential_files` (presence only, never read) and `evidence` (in-image paths). Read from cloud-init state under `/var/lib/cloud`, `/run/cloud-init/instance-data.json` on live nodes, `/etc/image-id`, `IMAGE_ID` in os-release, `/etc/cloud/build.info`, and the image digest of container and image targets. |
+| `attack_chains[].terminal_privilege` | `user`, `root`, `container_escape` or `host`: the strongest privilege the chain passes through. `null` only in older reports. |
+| goal `cloud_credentials`, rule `R13` | New chains that continue from root to the machine's cloud credentials ([Attack chains](vulnerabilities-and-threats.md#attack-chains)). |
+
+The exchange contract built on these fields is in [cloudg exchange](design/cloudg-exchange.md). Instance and account ids are identifiers, not secrets, but treat reports from cloud hosts as inventory data when sharing them.
+
 ## Native report schema 2.2
 
-`metadata.schema_version` is `2.2`. Compared with 2.1 it adds:
+Compared with 2.1, schema 2.2 added:
 
 | Field | Meaning |
 |---|---|
