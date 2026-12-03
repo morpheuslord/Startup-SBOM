@@ -755,6 +755,9 @@ class Fix(_Model):
     cost: float = 1.0
     breaks: list[str] = Field(default_factory=list)  # AttackStep ids
     resolves: list[str] = Field(default_factory=list)  # Threat ids
+    services: list[str] = Field(default_factory=list)  # Service ids a hardening fix changes
+    directives: list[str] = Field(default_factory=list)  # systemd [Service] lines it sets
+    version: str | None = None  # upgrade fixes: the smallest version fixing every threat
 
 
 class WhatIf(_Model):

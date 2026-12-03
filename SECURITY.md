@@ -45,7 +45,9 @@ The scanned target (directory, archive, image or container) is **untrusted input
    comes only from a file you supply with `--boot-timing` (or the live host in `host:`
    mode). Execution in the opt-in chroot mode is covered by item 10.
 2. **Never writes to the target.** Reports are written atomically, only into the output
-   directory you choose with `-o/--output`.
+   directory you choose with `-o/--output`. Fix artifacts (`-f fixes`: systemd drop-ins,
+   an Ansible playbook, Dockerfile lines) are files in that directory too; the tool never
+   applies them and runs no `systemctl`, `ansible` or `docker` command to do so.
 3. **Root-confined reads.** Every target path is resolved component by component inside
    the target root: absolute and relative symlinks are re-rooted at the image root,
    symlink chains have a hop budget, files are opened with `O_NOFOLLOW | O_NONBLOCK`,

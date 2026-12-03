@@ -17,6 +17,7 @@ Every output format renders from the same canonicalised `Report` model ([Archite
 | `dot` | `attack-graph.dot` | Graphviz attack / blast-radius graph |
 | `mermaid` | `attack-graph.mmd` | Mermaid attack / blast-radius graph |
 | `pdf` | `report.pdf` | Typst-rendered PDF (optional extra `startup-sbom[pdf]`) |
+| `fixes` | `fixes/` (a directory) | Reviewable fix artifacts from the minimal fix plan: systemd drop-ins, an Ansible playbook or Dockerfile lines, and a README. Never applied; not available with `-o -`. See [Fix Artifacts](fix-artifacts.md) |
 
 Without `-o -`, a Rich console summary is printed as well (`report/console.py`); suppress it with `--quiet`. All files are written atomically. Two streams sit beside the report rather than in it: the `--journal` JSON-lines file of stages, raw operations and digests, and the live analyst's notes printed after the console summary — see [Live Scanning](live-scanning.md).
 
@@ -52,6 +53,9 @@ The human-readable reports carry two items that come from the threat model and t
 | `evidence[].kind` value `loaded_in_memory` | a mapping seen in `/proc/<pid>/maps` of the live host |
 | `supply_chain.findings[].kind` value `stale_library` | a process still runs code that was deleted or replaced on disk; `subject` is the service to restart |
 | `metadata.coverage.live_processes` | `host:` only: how many processes' memory maps were read |
+| `explanations.fixes[].services` | the service ids a hardening fix changes |
+| `explanations.fixes[].directives` | the systemd `[Service]` lines that implement a hardening fix (e.g. `NoNewPrivileges=yes`) |
+| `explanations.fixes[].version` | for upgrade fixes, the smallest version that fixes every threat it resolves |
 
 ## Native report schema 2.2
 

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from startup_sbom.explain.attribution import FORMULA_VERSION, likelihood_of
 from startup_sbom.models import (
     Activation,
+    Binary,
     Consequence,
     Reachability,
     Report,
@@ -189,9 +190,6 @@ def build_facts(
     for svc in index.services.values():
         if svc.masked or not svc.starts_automatically:
             continue
-        svc_bins = index.service_binaries.get(svc.id, [])
-        caps = sorted({c for b in svc_bins for c in dangerous_caps(b)})
-        amb = sorted(set(svc.hardening.ambient_capabilities) & _DANGEROUS)
         fb.services[svc.id] = ServiceFact(
             id=svc.id,
             user=service_user(svc),
@@ -199,7 +197,7 @@ def build_facts(
             enabled_at_boot=_enabled_at_boot(svc),
             on_demand=_on_demand(svc),
             is_entrypoint=index.is_entrypoint(svc),
-            dangerous_caps=tuple(sorted(set(caps) | set(amb))),
+            dangerous_caps=service_dangerous_caps(svc, index.service_binaries.get(svc.id, [])),
             docker_socket=_mounts_docker_sock(svc),
             no_new_privileges=svc.hardening.no_new_privileges,
             mitigations=(("NoNewPrivileges=yes",) if svc.hardening.no_new_privileges else ()),
@@ -266,6 +264,12 @@ _DANGEROUS = frozenset(
     {"CAP_SYS_ADMIN", "CAP_SYS_MODULE", "CAP_SYS_PTRACE", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH",
      "CAP_SYS_RAWIO", "CAP_SETUID", "CAP_SETGID", "CAP_NET_ADMIN", "CAP_SYS_BOOT"}
 )  # fmt: skip
+
+
+def service_dangerous_caps(svc: Service, binaries: Iterable[Binary]) -> tuple[str, ...]:
+    """Root-equivalent capabilities a service holds: file caps of its binaries + ambient."""
+    caps = {c for b in binaries for c in dangerous_caps(b)}
+    return tuple(sorted(caps | (set(svc.hardening.ambient_capabilities) & _DANGEROUS)))
 
 
 def _threat_fact(t: Threat) -> ThreatFact:

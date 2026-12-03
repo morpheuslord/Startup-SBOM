@@ -10,7 +10,9 @@ is exact when every fix removes one edge; when one fix removes several edges it 
 counted once per edge, so the cut value is an **upper bound** on plan cost.
 
 Fixes are *model-based*: a hardening fix only breaks the steps whose rule the
-engine knows it blocks.
+engine knows it blocks.  Hardening fixes also name the services they change and
+the exact systemd directives that do it, so ``-f fixes`` can write drop-in files
+without guessing.
 
 NIST IR 8312 mapping: *Meaningful* (actionable "smallest change that flips the
 outcome", Wachter et al. 2017) and *Knowledge limits* (bounds and residual chains
@@ -40,6 +42,7 @@ FixKind = Literal["upgrade", "hardening", "config", "remove"]
 COST = {"upgrade": 1.0, "hardening": 0.5, "config": 1.0, "remove": 3.0}
 #: Rules whose setuid-based escalation ``NoNewPrivileges=yes`` blocks.
 NNP_RULES = frozenset({"R4", "R5", "R8"})
+NNP = "NoNewPrivileges=yes"
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +316,7 @@ def generate_fixes(report: Report) -> list[Fix]:
                     cost=COST["upgrade"],
                     breaks=sorted({s for t in resolves for s in steps_by_threat.get(t, ())}),
                     resolves=resolves,
+                    version=target_v,
                 )
             )
         if unfixable:
@@ -353,6 +357,8 @@ def generate_fixes(report: Report) -> list[Fix]:
                 action=f"set NoNewPrivileges=yes on {names} (blocks setuid escalation from {user})",
                 cost=COST["hardening"],
                 breaks=sorted(sids),
+                services=targets,
+                directives=[NNP],
             )
         )
 
@@ -380,7 +386,17 @@ def generate_fixes(report: Report) -> list[Fix]:
         else:
             continue
         groups[key].add(s.id or "")
+    from startup_sbom.threat.facts import service_dangerous_caps
+    from startup_sbom.threat.reachability import SystemIndex
+
+    index = SystemIndex(report) if any(k[0] == "hardening" for k in groups) else None
     for (kind, target, action), sids in sorted(groups.items()):
+        svc = svcs.get(target)
+        directives: list[str] = []
+        if kind == "hardening" and svc is not None and index is not None:
+            held = service_dangerous_caps(svc, index.service_binaries.get(svc.id, []))
+            caps = sorted({"CAP_" + c.upper().removeprefix("CAP_") for c in held})
+            directives = [f"CapabilityBoundingSet=~{' '.join(caps)}"] if caps else []
         add(
             Fix(
                 id=fix_id(kind, action.split(" ")[0] + "-" + target, action),
@@ -389,6 +405,8 @@ def generate_fixes(report: Report) -> list[Fix]:
                 action=action,
                 cost=1.0,
                 breaks=sorted(sids),
+                services=[target] if svc is not None else [],
+                directives=directives,
             )
         )
     return [fixes[k] for k in sorted(fixes)]

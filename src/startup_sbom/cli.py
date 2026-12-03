@@ -56,6 +56,7 @@ class Format(StrEnum):
     dot = "dot"
     mermaid = "mermaid"
     pdf = "pdf"
+    fixes = "fixes"
 
 
 class FailOn(StrEnum):
@@ -266,6 +267,8 @@ def scan(
     chosen = list(dict.fromkeys(formats or []))
     if output == "-" and len(chosen) != 1:
         raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
+    if output == "-" and chosen[0] is Format.fixes:
+        raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
 
     vuln_sources = tuple(
         s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none"
