@@ -51,6 +51,7 @@ class Format(StrEnum):
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
+    csaf_vex = "csaf-vex"
     markdown = "markdown"
     html = "html"
     dot = "dot"
