@@ -65,7 +65,15 @@ The scanned target (directory, archive, image or container) is **untrusted input
    timeouts and bounded retries, and only to these hosts:
    `api.osv.dev`, `osv-vulnerabilities.storage.googleapis.com`, `api.first.org`,
    `epss.empiricalsecurity.com`, `www.cisa.gov`, `security.archlinux.org`,
-   `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`.
+   `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`, and, for
+   vendor VEX (`--vendor-vex`, on by default for RHEL, Rocky Linux, AlmaLinux, SLES and
+   openSUSE; off with `--no-vendor-vex`), only below these path prefixes:
+   `security.access.redhat.com/data/csaf/v2/vex/` and
+   `ftp.suse.com/pub/projects/security/csaf-vex/`. VEX requests are plain GETs of the
+   public index (`changes.csv`) and of one public document per matched CVE; nothing about
+   the scanned system is sent beyond which CVE documents are fetched. Operator VEX files
+   given with `--vex` are read from the local disk (size-capped, parsed as untrusted
+   JSON) and the report names them by file name and SHA-256, never by host path.
    Only package names/versions and vulnerability identifiers are sent, never file contents.
    The opt-in AI features talk to the LLM provider you configure instead (item 11).
 7. **Offline mode.** With `--offline` no socket is opened at all; data comes only from

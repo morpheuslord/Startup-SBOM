@@ -58,7 +58,7 @@ A failing sink never breaks the scan. The CLI dashboard, the `--journal` file, t
 
 ## The Report model: one contract
 
-`startup_sbom.models` defines the pydantic models that are the contract between every analysis stage and every output format. The schema is versioned through `SCHEMA_VERSION` (currently `"2.2"`) and published verbatim by `startup-sbom schema`. The top-level `Report` holds:
+`startup_sbom.models` defines the pydantic models that are the contract between every analysis stage and every output format. The schema is versioned through `SCHEMA_VERSION` (currently `"2.3"`) and published verbatim by `startup-sbom schema`. The top-level `Report` holds:
 
 ```text
 metadata (tool, schema_version, scan_id, target, coverage)   os / container

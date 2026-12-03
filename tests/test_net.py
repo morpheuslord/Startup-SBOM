@@ -127,3 +127,9 @@ def test_allow_list_is_closed_over_expected_hosts() -> None:
     assert "github.com" not in ALLOWED_HOSTS
     assert "raw.githubusercontent.com" not in ALLOWED_HOSTS  # path-prefixed, not blanket
     assert "gitlab.com" not in ALLOWED_HOSTS
+    # vendor VEX feeds are path-prefixed too (SECURITY.md item 6)
+    assert {"security.access.redhat.com", "ftp.suse.com"}.isdisjoint(ALLOWED_HOSTS)
+    assert url_allowed("https://security.access.redhat.com/data/csaf/v2/vex/changes.csv")
+    assert not url_allowed("https://security.access.redhat.com/data/csaf/v2/advisories/x")
+    assert url_allowed("https://ftp.suse.com/pub/projects/security/csaf-vex/index.txt")
+    assert not url_allowed("https://ftp.suse.com/pub/opensuse/x.rpm")

@@ -1,0 +1,94 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-10-01T00:00:00Z",
+  "supplier": {
+   "name": "ACME PSIRT"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "comp-openssl",
+   "type": "library",
+   "name": "openssl",
+   "purl": "pkg:deb/debian/openssl@3.0.11-1~deb12u2",
+   "components": [
+    {
+     "bom-ref": "comp-nested",
+     "type": "library",
+     "name": "x",
+     "purl": "pkg:deb/debian/x@1"
+    }
+   ]
+  }
+ ],
+ "vulnerabilities": [
+  {
+   "id": "CVE-2024-6119",
+   "analysis": {
+    "state": "exploitable",
+    "response": [
+     "update"
+    ],
+    "detail": "Used by the TLS terminator."
+   },
+   "affects": [
+    {
+     "ref": "comp-openssl"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2023-5678",
+   "references": [
+    {
+     "id": "DSA-5585-1"
+    }
+   ],
+   "analysis": {
+    "state": "false_positive",
+    "detail": "Not built with DH support.",
+    "lastUpdated": "2026-10-05T00:00:00Z"
+   },
+   "affects": [
+    {
+     "ref": "urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#pkg%3Adeb%2Fdebian%2Fopenssl%403.0.11-1~deb12u2"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2023-0001",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "protected_by_compiler"
+   },
+   "affects": [
+    {
+     "ref": "unknown-ref"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2023-0002",
+   "affects": [
+    {
+     "ref": "comp-openssl"
+    }
+   ]
+  },
+  {
+   "id": "CVE-2023-0003",
+   "analysis": {
+    "state": "not_affected",
+    "justification": "protected_by_compiler"
+   },
+   "affects": [
+    {
+     "ref": "comp-nested"
+    }
+   ]
+  }
+ ]
+}

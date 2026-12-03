@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -374,6 +374,32 @@ class KEVInfo(_Model):
     forensic_triage: str | None = None
 
 
+class VexOrigin(StrEnum):
+    USER = "user"  # a --vex document supplied by the operator
+    VENDOR = "vendor"  # a distribution vendor feed (Red Hat, SUSE)
+
+
+class VexClaim(_Model):
+    """One VEX statement that matched a vulnerability on a package.
+
+    ``applied`` is False when the statement was cited but did not decide the status
+    (overridden by the operator's own VEX, or refused because the CVE is in CISA KEV);
+    ``note`` says why.
+    """
+
+    origin: VexOrigin
+    author: str | None = None
+    source: str  # feed document URL, or "<file name> (sha256:<digest>)" for --vex files
+    status: VulnStatus  # affected | not_affected | fixed | under_investigation
+    justification: str | None = None  # OpenVEX / CSAF justification label
+    statement: str | None = None  # impact statement or status notes
+    action: str | None = None  # action statement / remediation
+    product: str  # the product identifier the statement named
+    timestamp: str | None = None
+    applied: bool = True
+    note: str | None = None
+
+
 class Vulnerability(_Model):
     """A vulnerability matched against one installed package."""
 
@@ -398,6 +424,8 @@ class Vulnerability(_Model):
     references: list[str] = Field(default_factory=list)
     match_confidence: Confidence = Confidence.HIGH
     match_reason: str | None = None
+    vex: list[VexClaim] = Field(default_factory=list)  # matching VEX statements, cited
+    status_before_vex: VulnStatus | None = None  # matcher's status when VEX changed it
 
     @property
     def best_cvss(self) -> CVSSScore | None:
@@ -882,6 +910,7 @@ class Coverage(_Model):
     offline: bool = False
     analysis_mode: str = "static"  # static | chroot
     runtime_probes: list[str] = Field(default_factory=list)  # chroot probes that ran
+    vex_sources: list[str] = Field(default_factory=list)  # VEX documents and feeds consulted
     limitations: list[str] = Field(default_factory=list)
 
 

@@ -58,6 +58,9 @@ ALLOWED_PATH_PREFIXES: Mapping[str, tuple[str, ...]] = {
         "/nomi-sec/PoC-in-GitHub/master/",
     ),
     "gitlab.com": ("/exploit-database/exploitdb/-/raw/main/files_exploits.csv",),
+    # vendor CSAF VEX feeds (startup_sbom.vulns.vex.feeds)
+    "security.access.redhat.com": ("/data/csaf/v2/vex/",),
+    "ftp.suse.com": ("/pub/projects/security/csaf-vex/",),
 }
 
 # Secret-bearing headers and the only hosts they may ever be sent to.

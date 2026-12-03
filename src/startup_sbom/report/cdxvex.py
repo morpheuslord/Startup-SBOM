@@ -33,6 +33,18 @@ from startup_sbom.report.native import RenderOptions, threats_by_vuln, timestamp
 from startup_sbom.report.openvex import VexStatus, VexVerdict, assessments
 
 SBOM_VERSION = 1
+#: OpenVEX / CSAF justification labels as CycloneDX justifications.
+JUSTIFICATIONS = {
+    "vulnerable_code_not_present": ImpactAnalysisJustification.CODE_NOT_PRESENT,
+    "vulnerable_code_not_in_execute_path": ImpactAnalysisJustification.CODE_NOT_REACHABLE,
+    "component_not_present": ImpactAnalysisJustification.REQUIRES_DEPENDENCY,
+    "vulnerable_code_cannot_be_controlled_by_adversary": (
+        ImpactAnalysisJustification.REQUIRES_ENVIRONMENT
+    ),
+    "inline_mitigations_already_exist": (
+        ImpactAnalysisJustification.PROTECTED_BY_MITIGATING_CONTROL
+    ),
+}
 
 
 def bom_link(serial: uuid.UUID, ref: str, version: int = SBOM_VERSION) -> str:
@@ -46,11 +58,7 @@ def analysis(verdict: VexVerdict, status: VulnStatus) -> VulnerabilityAnalysis:
     if verdict.status is VexStatus.FIXED:
         return VulnerabilityAnalysis(state=ImpactAnalysisState.RESOLVED, detail=detail)
     if verdict.status is VexStatus.NOT_AFFECTED:
-        just = (
-            ImpactAnalysisJustification.CODE_NOT_REACHABLE
-            if verdict.justification == "vulnerable_code_not_in_execute_path"
-            else ImpactAnalysisJustification.CODE_NOT_PRESENT
-        )
+        just = JUSTIFICATIONS.get(verdict.justification or "")
         return VulnerabilityAnalysis(
             state=ImpactAnalysisState.NOT_AFFECTED, justification=just, detail=detail
         )

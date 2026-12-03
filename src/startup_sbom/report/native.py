@@ -193,6 +193,20 @@ def short_hash(*parts: str, length: int = 16) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8", "replace")).hexdigest()[:length]
 
 
+def status_label(v: Vulnerability) -> str:
+    """Status for the human reports, naming the VEX statement that set or was refused."""
+    label = v.status.value
+    first = v.vex[0] if v.vex else None
+    if first is None:
+        return label
+    who = "operator VEX" if first.origin.value == "user" else f"vendor VEX: {first.author or '?'}"
+    if first.applied and v.status_before_vex is not None:
+        return f"{label} ({who})"
+    if not first.applied and first.note and "KEV" in first.note:
+        return f"{label} ({who} says {first.status.value}; refused, CVE is in KEV)"
+    return label
+
+
 def vuln_score(v: Vulnerability) -> float | None:
     """Highest CVSS base score of ``v`` (``None`` when unscored)."""
     scores = [c.base_score for c in v.cvss if c.base_score is not None]

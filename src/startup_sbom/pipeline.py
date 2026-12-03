@@ -305,6 +305,7 @@ def _run(
             coverage.vulnerability_sources = sorted(
                 {s for v in report.vulnerabilities for s in v.sources} | ctx.vuln_sources_used
             )
+            coverage.vex_sources = sorted(set(ctx.vex_sources))
             stages.digest(
                 dg.vulns_digest, [v for v in report.vulnerabilities if v.status in _ACTIVE]
             )
