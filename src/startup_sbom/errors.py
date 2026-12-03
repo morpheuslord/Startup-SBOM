@@ -38,6 +38,10 @@ class ParseError(StartupSBOMError):
 class NetworkError(StartupSBOMError):
     """A remote data source could not be reached or returned bad data."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the HTTP status, when the server did answer
+
 
 class OutputError(StartupSBOMError):
     """A report could not be written."""

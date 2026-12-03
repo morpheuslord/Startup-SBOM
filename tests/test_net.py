@@ -8,7 +8,13 @@ import httpx
 import pytest
 
 from startup_sbom.errors import NetworkError
-from startup_sbom.net import ALLOWED_HOSTS, HttpClient, auth_headers, url_allowed
+from startup_sbom.net import (
+    ALLOWED_HOSTS,
+    HttpClient,
+    auth_headers,
+    url_allowed,
+    user_origin,
+)
 
 MSF_URL = (
     "https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/"
@@ -127,3 +133,106 @@ def test_allow_list_is_closed_over_expected_hosts() -> None:
     assert "github.com" not in ALLOWED_HOSTS
     assert "raw.githubusercontent.com" not in ALLOWED_HOSTS  # path-prefixed, not blanket
     assert "gitlab.com" not in ALLOWED_HOSTS
+
+
+# --------------------------------------------------------------------------- user origin
+DT = "https://dtrack.example.com:8443"
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://dtrack.example.com", ("dtrack.example.com", 443)),
+        ("https://dtrack.example.com:8443/base/", ("dtrack.example.com", 8443)),
+        ("  https://DTrack.Example.com  ", ("dtrack.example.com", 443)),
+        ("https://[::1]:9443", ("::1", 9443)),
+    ],
+)
+def test_user_origin_parses(url: str, origin: tuple[str, int]) -> None:
+    assert user_origin(url) == origin
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("http://dtrack.example.com", "https://"),
+        ("ftp://dtrack.example.com", "https://"),
+        ("dtrack.example.com", "https://"),
+        ("https://", "https://"),
+        ("https://user:pw@dtrack.example.com", "credentials"),
+        ("https://user@dtrack.example.com", "credentials"),
+        ("https://dtrack.example.com/?x=1", "query"),
+        ("https://dtrack.example.com/#frag", "query"),
+        ("https://dtrack.example.com:99999", "invalid"),
+        ("https://dtrack.example.com:port", "invalid"),
+    ],
+)
+def test_user_origin_refuses(url: str, message: str) -> None:
+    with pytest.raises(NetworkError, match=message):
+        user_origin(url)
+
+
+def test_url_allowed_with_a_user_origin() -> None:
+    user = user_origin(DT)
+    assert url_allowed(DT + "/api/v1/bom", user)
+    assert url_allowed("https://dtrack.example.com:8443/", user)
+    assert not url_allowed("https://dtrack.example.com/api/v1/bom", user)  # other port
+    assert not url_allowed("http://dtrack.example.com:8443/api/v1/bom", user)  # not https
+    assert not url_allowed("https://evil.example.com:8443/", user)
+    assert not url_allowed("https://u@dtrack.example.com:8443/", user)
+    assert not url_allowed(DT + "/api/v1/bom")  # no user origin: never allowed
+    assert url_allowed("https://api.osv.dev/v1/query", user)  # the allow-list still holds
+    assert not url_allowed("https://api.osv.dev:bad/")
+
+
+def test_user_origin_is_per_client(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(handler)
+    with HttpClient(cache_dir=tmp_path, retries=0, transport=transport, user_url=DT) as http:
+        assert http.send_json("PUT", DT + "/api/v1/bom", {}, headers={"X-Api-Key": "k"}).json()
+    # another client: the origin is not allowed
+    with _client(tmp_path, transport) as other, pytest.raises(NetworkError, match="non-allow"):
+        other.send_json("PUT", DT + "/api/v1/bom", {})
+    assert seen == [DT + "/api/v1/bom"]
+
+
+def test_user_secret_header_goes_only_to_the_user_origin(tmp_path: Path) -> None:
+    transport = httpx.MockTransport(lambda _r: httpx.Response(200, json={}))
+    with HttpClient(cache_dir=tmp_path, retries=0, transport=transport, user_url=DT) as http:
+        for url in ("https://api.osv.dev/v1/query", "https://api.github.com/advisories"):
+            with pytest.raises(NetworkError, match="credential header"):
+                http.get(url, headers={"x-api-key": "leak"})
+        with pytest.raises(NetworkError, match="credential header"):
+            http.get(DT + "/x", headers={"Authorization": "Bearer leak"})  # bound to GitHub
+    with _client(tmp_path, transport) as plain, pytest.raises(NetworkError, match="credential"):
+        plain.get("https://api.osv.dev/v1/query", headers={"X-Api-Key": "leak"})
+
+
+def test_status_is_kept_on_http_errors(tmp_path: Path) -> None:
+    transport = httpx.MockTransport(lambda _r: httpx.Response(403, json={}))
+    with HttpClient(cache_dir=tmp_path, retries=0, transport=transport, user_url=DT) as http:
+        with pytest.raises(NetworkError) as put_err:
+            http.send_json("PUT", DT + "/api/v1/bom", {})
+        assert put_err.value.status == 403
+        with pytest.raises(NetworkError) as get_err:
+            http.get(DT + "/api/v1/event/token/x")
+        assert get_err.value.status == 403
+    assert NetworkError("plain").status is None
+
+
+def test_post_json_still_posts(tmp_path: Path) -> None:
+    methods: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return httpx.Response(200, json={"vulns": []})
+
+    with _client(tmp_path, httpx.MockTransport(handler)) as http:
+        assert http.post_json("https://api.osv.dev/v1/querybatch", {}).json() == {"vulns": []}
+    assert methods == ["POST"]
+

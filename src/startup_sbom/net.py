@@ -1,6 +1,8 @@
 """Hardened HTTP access for remote data sources.
 
 * HTTPS only, to an explicit host allow-list; TLS verification is never disabled.
+* A command that talks to a server the user names (``upload dtrack --url``) gets a
+  client for which that one origin is allowed too; no other client ever sees it.
 * Explicit timeouts, bounded retries with exponential backoff on 429/5xx.
 * Optional on-disk cache with TTL and ETag / Last-Modified revalidation.
 * A hard offline mode: no socket is ever opened, only fresh-or-stale cache is served.
@@ -65,6 +67,10 @@ SECRET_HEADER_HOSTS: Mapping[str, frozenset[str]] = {
     "authorization": frozenset({"api.github.com"}),
     "apikey": frozenset({"services.nvd.nist.gov"}),
 }
+# Credential headers for a server the user named on the command line (Dependency-Track's
+# X-Api-Key).  They may only go to that client's user origin, never to a public host.
+USER_SECRET_HEADERS = frozenset({"x-api-key"})
+
 # Environment variable -> (bound host, header name, value template).
 _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
     ("GITHUB_TOKEN", "api.github.com", "Authorization", "Bearer {}"),
@@ -72,12 +78,43 @@ _ENV_AUTH: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
-def url_allowed(url: str) -> bool:
-    """True when ``url`` is HTTPS to an allow-listed host (and path, where restricted)."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or parts.port not in (None, 443) or parts.username:
+Origin = tuple[str, int]
+
+
+def user_origin(url: str) -> Origin:
+    """``(host, port)`` of a server URL the user gave; it must be plain ``https://``."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port or 443
+    except ValueError as exc:
+        raise NetworkError(f"invalid server URL: {exc}") from exc
+    if parts.scheme != "https" or not parts.hostname:
+        raise NetworkError("the server URL must start with https:// and name a host")
+    if parts.username is not None or parts.password is not None:
+        raise NetworkError("the server URL must not carry credentials")
+    if parts.query or parts.fragment:
+        raise NetworkError("the server URL must not have a query or fragment")
+    return parts.hostname, port
+
+
+def url_allowed(url: str, user: Origin | None = None) -> bool:
+    """True when ``url`` is HTTPS to an allow-listed host (and path, where restricted).
+
+    ``user`` is the origin of a server the user named for one client; any HTTPS path
+    on exactly that host and port is allowed as well.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    if parts.scheme != "https" or parts.username is not None:
         return False
     host = parts.hostname or ""
+    if user is not None and (host, port or 443) == user:
+        return True
+    if port not in (None, 443):
+        return False
     if host in ALLOWED_HOSTS:
         return True
     prefixes = ALLOWED_PATH_PREFIXES.get(host)
@@ -101,9 +138,18 @@ def auth_headers(url: str, env: Mapping[str, str] | None = None) -> dict[str, st
     return out
 
 
-def _check_secret_headers(host: str | None, headers: Mapping[str, str] | None) -> None:
+def _check_secret_headers(
+    url: str, headers: Mapping[str, str] | None, user: Origin | None = None
+) -> None:
+    parts = urlsplit(url)
+    host = parts.hostname
     for name in headers or {}:
-        bound = SECRET_HEADER_HOSTS.get(name.lower())
+        key = name.lower()
+        if key in USER_SECRET_HEADERS:
+            if user is None or (host, parts.port or 443) != user:
+                raise NetworkError(f"refusing to send credential header to {host}")
+            continue
+        bound = SECRET_HEADER_HOSTS.get(key)
         if bound is not None and host not in bound:
             raise NetworkError(f"refusing to send credential header to {host}")
 
@@ -137,8 +183,11 @@ class HttpClient:
         timeout: float = 30.0,
         retries: int = 3,
         transport: httpx.BaseTransport | None = None,
+        user_url: str | None = None,
     ) -> None:
         self.offline = offline
+        # A server the user named for this client only (e.g. their Dependency-Track).
+        self.user_origin = user_origin(user_url) if user_url is not None else None
         self.cache_dir = cache_dir if cache_dir is not None else default_cache_dir()
         self.retries = retries
         self._client: httpx.Client | None = None
@@ -171,9 +220,8 @@ class HttpClient:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    @staticmethod
-    def _check_url(url: str) -> None:
-        if not url_allowed(url):
+    def _check_url(self, url: str) -> None:
+        if not url_allowed(url, self.user_origin):
             host = urlsplit(url).hostname
             raise NetworkError(f"refusing request to non-allow-listed URL: {host}")
 
@@ -223,7 +271,7 @@ class HttpClient:
         params: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         self._check_url(url)
-        _check_secret_headers(urlsplit(url).hostname, headers)
+        _check_secret_headers(url, headers, self.user_origin)
         if self.offline:
             raise NetworkError("offline mode: network access disabled")
         delay = 1.0
@@ -299,16 +347,26 @@ class HttpClient:
             self._touch_cache(key, cached[1])
             return Response(200, cached[0], from_cache=True)
         if not 200 <= resp.status_code < 300:
-            raise NetworkError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}")
+            raise NetworkError(
+                f"HTTP {resp.status_code} from {urlsplit(url).hostname}", status=resp.status_code
+            )
         if ttl is not None:
             self._write_cache(key, resp.content, resp.headers)
         return Response(resp.status_code, resp.content)
 
     def post_json(self, url: str, body: Any, *, headers: dict[str, str] | None = None) -> Response:
         """POST a JSON body (never cached)."""
-        resp = self._send("POST", url, json_body=body, headers=headers)
+        return self.send_json("POST", url, body, headers=headers)
+
+    def send_json(
+        self, method: str, url: str, body: Any, *, headers: dict[str, str] | None = None
+    ) -> Response:
+        """Send a JSON body with ``method`` (POST, PUT, ...); never cached."""
+        resp = self._send(method, url, json_body=body, headers=headers)
         if not 200 <= resp.status_code < 300:
-            raise NetworkError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}")
+            raise NetworkError(
+                f"HTTP {resp.status_code} from {urlsplit(url).hostname}", status=resp.status_code
+            )
         return Response(resp.status_code, resp.content)
 
     # -- generic json cache for derived data ----------------------------------

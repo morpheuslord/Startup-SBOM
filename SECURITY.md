@@ -68,6 +68,12 @@ The scanned target (directory, archive, image or container) is **untrusted input
    `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`.
    Only package names/versions and vulnerability identifiers are sent, never file contents.
    The opt-in AI features talk to the LLM provider you configure instead (item 11).
+   One opt-in command reaches further, and only when you ask for it:
+   `startup-sbom upload dtrack --url URL` sends the SBOM (and VEX) you point it at to
+   that one Dependency-Track server. The URL must be `https://` (any port), TLS is
+   verified, and the origin is allowed for that command's client only, never for a
+   scan. The API key is read from `DTRACK_API_KEY` and sent only in the `X-Api-Key`
+   header to that origin.
 7. **Offline mode.** With `--offline` no socket is opened at all; data comes only from
    the local cache (populate it with `startup-sbom db update`, inspect it with
    `startup-sbom db status`). Missing data is reported as a coverage limitation, never as

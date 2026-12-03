@@ -18,6 +18,7 @@ from startup_sbom.context import ScanOptions
 from startup_sbom.errors import StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
 from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+from startup_sbom.upload.cli import app as upload_app
 
 log = logging.getLogger("startup_sbom")
 
@@ -42,6 +43,7 @@ app = typer.Typer(
 )
 db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV).")
 app.add_typer(db_app, name="db")
+app.add_typer(upload_app, name="upload")
 
 
 class Format(StrEnum):
