@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -253,6 +253,9 @@ class Package(_Model):
     location: str | None = None  # database or manifest that recorded it
     provenance_flags: list[str] = Field(default_factory=list)
     properties: dict[str, str] = Field(default_factory=dict)
+    # host: mode only: what live processes map this package's code into memory.
+    loaded_by: list[str] = Field(default_factory=list)  # Service.id, unit or "process:<name>"
+    evidence: list[str] = Field(default_factory=list)  # Evidence ids
 
 
 # --------------------------------------------------------------------------- services
@@ -661,6 +664,7 @@ class EvidenceKind(StrEnum):
     CONTAINER_CONFIG = "container_config"
     USER_INPUT = "user_input"
     DEFAULT = "default"  # an assumption the tool made (always surfaced)
+    LOADED_IN_MEMORY = "loaded_in_memory"  # seen in /proc/<pid>/maps of the live host
 
 
 class Evidence(_Model):
@@ -751,6 +755,9 @@ class Fix(_Model):
     cost: float = 1.0
     breaks: list[str] = Field(default_factory=list)  # AttackStep ids
     resolves: list[str] = Field(default_factory=list)  # Threat ids
+    services: list[str] = Field(default_factory=list)  # Service ids a hardening fix changes
+    directives: list[str] = Field(default_factory=list)  # systemd [Service] lines it sets
+    version: str | None = None  # upgrade fixes: the smallest version fixing every threat
 
 
 class WhatIf(_Model):
@@ -882,6 +889,7 @@ class Coverage(_Model):
     offline: bool = False
     analysis_mode: str = "static"  # static | chroot
     runtime_probes: list[str] = Field(default_factory=list)  # chroot probes that ran
+    live_processes: int | None = None  # host: mode: processes whose memory maps were read
     limitations: list[str] = Field(default_factory=list)
 
 

@@ -50,7 +50,9 @@ The scanned target (directory, archive, image or container) is **untrusted input
    comes only from a file you supply with `--boot-timing` (or the live host in `host:`
    mode). Execution in the opt-in chroot mode is covered by item 10.
 2. **Never writes to the target.** Reports are written atomically, only into the output
-   directory you choose with `-o/--output`.
+   directory you choose with `-o/--output`. Fix artifacts (`-f fixes`: systemd drop-ins,
+   an Ansible playbook, Dockerfile lines) are files in that directory too; the tool never
+   applies them and runs no `systemctl`, `ansible` or `docker` command to do so.
 3. **Root-confined reads.** Every target path is resolved component by component inside
    the target root: absolute and relative symlinks are re-rooted at the image root,
    symlink chains have a hop budget, files are opened with `O_NOFOLLOW | O_NONBLOCK`,
@@ -140,6 +142,16 @@ The scanned target (directory, archive, image or container) is **untrusted input
     container environment values or the report itself. The analyst has no tools, its
     output is display-only and never written into the report, and `--ai-budget` (default
     USD 0.10) caps its spend.
+12. **Live process reads in `host:` mode only.** When the target is `host:`, and for no
+    other target, the tool reads the running host's `/proc`: for each process its
+    `maps` (which files it has mapped as executable code), `cgroup` (its systemd unit),
+    `comm` (its name) and the `ns/mnt` and `/proc/self` links. It never writes there,
+    sends no signal and attaches to nothing (no ptrace). It sees only what your
+    privileges allow: other users' processes are skipped without root, and the count
+    is recorded as a coverage limitation. Processes in other mount namespaces
+    (containers) are counted but not compared. Process names and paths from `/proc`
+    are untrusted text: they are sanitised, and they can only add `loaded_in_memory`
+    evidence and `stale_library` findings, never mark a vulnerability `not_affected`.
 
 ### What it does not protect against
 
@@ -155,8 +167,9 @@ The scanned target (directory, archive, image or container) is **untrusted input
 - **The `--journal` file** is created owner-only (0600) with sanitised messages, but it
   describes the scanned system in report-level detail: store it privately.
 
-- **`host:` mode** reads the running system you invoke it on, with your privileges.
-  That is by design; run it as an unprivileged user when possible.
+- **`host:` mode** reads the running system you invoke it on, with your privileges,
+  including the memory maps of every process you may see (item 12). That is by design;
+  run it as an unprivileged user when possible, and keep its reports private.
 - **Container engines.** `docker:NAME` / `podman:NAME` / `nerdctl:NAME` talk to the engine
   you have access to. Access to the Docker socket is root-equivalent on the host. Prefer
   scanning `docker save` / `docker export` archives (`docker-archive:` / `tar:`) in CI.

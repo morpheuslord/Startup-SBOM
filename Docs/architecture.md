@@ -15,10 +15,11 @@ Startup-SBOM is a pipeline of isolated analysis stages that all read the target 
 7. **Matching vulnerabilities** (optional) — `vulns.match_vulnerabilities()` queries the enabled sources and enriches with EPSS and KEV.
 8. **Checking end-of-life status** (optional) — `supplychain.eol` queries endoflife.date.
 9. **Analysing supply chain** — `supplychain.analyze()` builds the vendor graph, provenance findings and blast radii.
-10. **Reversing vulnerabilities into threats** — `threat.reverse_vulnerabilities()`, including each threat's triggers.
-11. **Prefetching vulnerability intelligence** (optional, `--prefetch-intel`) — `intel.prefetch()`; threats are then re-reversed, because fresh intel (public PoC, active exploitation) may *raise* SSVC exploitation and risk but never lower them.
-12. **Mapping chained attacks** — `threat.build_attack_chains()`.
-13. **Explaining results** — `explain.explain_report()` fills evidence, derivations, exact score decompositions, SSVC traces and the global risk explanation.
+10. **Observing code loaded on the live host** (only for `host:`) — `sources.host.ProcReader` reads `/proc/<pid>/maps` and `/proc/<pid>/cgroup`, and `runtime.RuntimeEvidence` records `loaded_in_memory` evidence on packages and `stale_library` findings. See [Runtime Evidence](runtime-evidence.md).
+11. **Reversing vulnerabilities into threats** — `threat.reverse_vulnerabilities()`, including each threat's triggers.
+12. **Prefetching vulnerability intelligence** (optional, `--prefetch-intel`) — `intel.prefetch()`; threats are then re-reversed, because fresh intel (public PoC, active exploitation) may *raise* SSVC exploitation and risk but never lower them.
+13. **Mapping chained attacks** — `threat.build_attack_chains()`.
+14. **Explaining results** — `explain.explain_report()` fills evidence, derivations, exact score decompositions, SSVC traces and the global risk explanation.
 
 A finalisation pass sorts every list canonically (so output is independent of analysis order) and computes the summary counters.
 
@@ -58,7 +59,7 @@ A failing sink never breaks the scan. The CLI dashboard, the `--journal` file, t
 
 ## The Report model: one contract
 
-`startup_sbom.models` defines the pydantic models that are the contract between every analysis stage and every output format. The schema is versioned through `SCHEMA_VERSION` (currently `"2.2"`) and published verbatim by `startup-sbom schema`. The top-level `Report` holds:
+`startup_sbom.models` defines the pydantic models that are the contract between every analysis stage and every output format. The schema is versioned through `SCHEMA_VERSION` (currently `"2.3"`) and published verbatim by `startup-sbom schema`. The top-level `Report` holds:
 
 ```text
 metadata (tool, schema_version, scan_id, target, coverage)   os / container
