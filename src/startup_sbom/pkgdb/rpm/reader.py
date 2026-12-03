@@ -309,10 +309,14 @@ def header_to_info(
     backend: str,
     warn: Callable[[str], None],
 ) -> RpmHeaderInfo | None:
-    """Convert one parsed header into a record; ``None`` for nameless/versionless ones."""
+    """Convert one parsed header into a record; ``None`` for nameless/versionless ones.
+
+    A whitespace-only name or version counts as missing: no real package has one, and a
+    package URL cannot be built from it (found by fuzzing).
+    """
     name = h.string(rpmtag.NAME)
     version = h.string(rpmtag.VERSION)
-    if not name or not version:
+    if not name or not name.strip() or not version or not version.strip():
         return None
     release = h.string(rpmtag.RELEASE)
     epoch = h.integer(rpmtag.EPOCH)
