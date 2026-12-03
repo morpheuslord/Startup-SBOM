@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import shutil
-import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
@@ -17,7 +16,9 @@ from pathlib import Path
 
 from startup_sbom.context import ScanOptions
 from startup_sbom.errors import StartupSBOMError, TargetError
-from startup_sbom.models import SCHEMA_VERSION, Report
+from startup_sbom.models import Report
+from startup_sbom.report.native import MAX_REPORT_BYTES
+from startup_sbom.report.native import load_report as load_native
 from startup_sbom.textsafe import safe
 
 SCHEMES: tuple[str, ...] = (
@@ -41,7 +42,6 @@ CDX_SPECS: tuple[str, ...] = ("1.5", "1.6", "1.7")
 AI_PROFILES: tuple[str, ...] = ("cheap", "balanced", "quality")
 AI_AUDIENCES: tuple[str, ...] = ("technical", "executive")
 DEFAULT_OUTPUT = "startup-sbom-out"
-MAX_REPORT_BYTES = 256 * 1024 * 1024
 MAX_RECENT = 20
 _RECENT_FILE_CAP = 1024 * 1024
 
@@ -318,36 +318,10 @@ def equivalent_cli(values: FormValues) -> str:
 # --------------------------------------------------------------------------- reports
 def load_report(path: Path, max_bytes: int = MAX_REPORT_BYTES) -> Report:
     """Read and validate a native ``report.json`` (regular file, size-capped)."""
-    path = Path(path).expanduser()
     try:
-        st = path.stat()
-    except OSError as exc:
-        raise TuiError(f"cannot open {path}: {exc.strerror or exc}") from exc
-    if not stat.S_ISREG(st.st_mode):
-        raise TuiError(f"not a regular file: {path}")
-    if st.st_size > max_bytes:
-        raise TuiError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
-    try:
-        with path.open("rb") as fh:
-            raw = fh.read(max_bytes + 1)
-    except OSError as exc:
-        raise TuiError(f"cannot read {path}: {exc.strerror or exc}") from exc
-    if len(raw) > max_bytes:
-        raise TuiError(f"{path} is larger than {max_bytes // (1024 * 1024)} MiB")
-    try:
-        head = json.loads(raw)
-    except (ValueError, RecursionError) as exc:
-        raise TuiError(f"{path} is not valid JSON: {exc}") from exc
-    version = (head.get("metadata") or {}).get("schema_version") if isinstance(head, dict) else None
-    if isinstance(version, str) and version.split(".")[0] != SCHEMA_VERSION.split(".")[0]:
-        raise TuiError(
-            f"{path} uses report schema {version}; this version reads {SCHEMA_VERSION}.x"
-        )
-    try:
-        return Report.model_validate(head)
-    except ValueError as exc:
-        first = str(exc).splitlines()[:3]
-        raise TuiError(f"{path} is not a startup-sbom report: {' '.join(first)}") from exc
+        return load_native(path, max_bytes)
+    except TargetError as exc:
+        raise TuiError(str(exc)) from exc
 
 
 # --------------------------------------------------------------------------- recent scans

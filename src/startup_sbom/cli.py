@@ -7,7 +7,7 @@ import os
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -18,6 +18,9 @@ from startup_sbom.context import ScanOptions
 from startup_sbom.errors import StartupSBOMError, TargetError
 from startup_sbom.log import configure_logging
 from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
+
+if TYPE_CHECKING:
+    from startup_sbom.report import RenderOptions
 
 log = logging.getLogger("startup_sbom")
 
@@ -260,22 +263,13 @@ def scan(
 ) -> None:
     """Scan a root filesystem, image or container."""
     from startup_sbom.pipeline import scan as run_scan
-    from startup_sbom.report import FORMATS, RenderOptions, print_console, render, write_reports
+    from startup_sbom.report import RenderOptions
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
-    chosen = list(dict.fromkeys(formats or []))
-    if output == "-" and len(chosen) != 1:
-        raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
-
-    vuln_sources = tuple(
-        s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none"
-    )
-    unknown = set(vuln_sources) - {"osv", "arch", "nvd"}
-    if unknown:
-        raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
+    chosen = _chosen_formats(formats, output)
     options = ScanOptions(
         offline=offline,
-        vuln_sources=vuln_sources,
+        vuln_sources=_vuln_sources(sources),
         nvd_api_key=os.environ.get("NVD_API_KEY") or None,
         epss=not no_epss,
         kev=not no_kev,
@@ -296,11 +290,6 @@ def scan(
         mode=mode.value,
         cvss_impact_gate=not no_cvss_impact_gate,
     )
-    missing = [f.value for f in chosen if f.value not in _available_formats()]
-    if missing:
-        raise typer.BadParameter(
-            f"format(s) not available in this installation: {', '.join(missing)}"
-        )
     err = Console(stderr=True)
     if quiet or live is False:
         display = "none"
@@ -339,6 +328,143 @@ def scan(
     render_opts = RenderOptions(
         cdx_spec=cdx_spec.value, vex_not_affected_unreachable=vex_unreachable_not_affected
     )
+    _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose, notes=analyst_notes)
+    if policy_violated(report, fail_on):
+        raise typer.Exit(EXIT_POLICY)
+
+
+@app.command()
+def rematch(
+    report_json: Annotated[
+        Path, typer.Argument(metavar="REPORT", help="Native report.json written by a scan.")
+    ],
+    formats: Annotated[
+        list[Format] | None,
+        typer.Option("--format", "-f", help="Report format to write (repeatable)."),
+    ] = None,
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory (default ./startup-sbom-out), or '-' for stdout.",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool, typer.Option("--offline", help="No network access; use cached data only.")
+    ] = False,
+    sources: Annotated[
+        str, typer.Option("--sources", help="Vulnerability sources: osv,arch,nvd or 'none'.")
+    ] = "osv,arch",
+    no_epss: Annotated[bool, typer.Option("--no-epss", help="Skip EPSS enrichment.")] = False,
+    no_kev: Annotated[bool, typer.Option("--no-kev", help="Skip CISA KEV enrichment.")] = False,
+    no_derivative_fallback: Annotated[
+        bool,
+        typer.Option(
+            "--no-derivative-fallback",
+            help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
+        ),
+    ] = False,
+    no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
+    prefetch_intel: Annotated[
+        bool,
+        typer.Option(
+            "--prefetch-intel",
+            help="Fetch advisories, exploit availability and write-ups for top findings.",
+        ),
+    ] = False,
+    cdx_spec: Annotated[
+        CdxSpec, typer.Option("--cdx-spec", help="CycloneDX spec version.")
+    ] = CdxSpec.v16,
+    vex_unreachable_not_affected: Annotated[
+        bool,
+        typer.Option(
+            "--vex-unreachable-not-affected",
+            help="Mark vulns with no execution path as not_affected in VEX.",
+        ),
+    ] = False,
+    no_cvss_impact_gate: Annotated[
+        bool,
+        typer.Option(
+            "--no-cvss-impact-gate",
+            help="Let confidentiality-only (I:N/A:N) flaws count as code execution.",
+        ),
+    ] = False,
+    fail_on: Annotated[
+        FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
+    ] = FailOn.none,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
+    debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
+) -> None:
+    """Re-check a stored report against current vulnerability data, without the target.
+
+    Reloads the inventory of REPORT and re-runs only vulnerability matching,
+    enrichment, EOL, supply-chain reach, threats, SSVC and attack chains.
+    """
+    from startup_sbom.pipeline import rematch as run_rematch
+    from startup_sbom.report import RenderOptions
+    from startup_sbom.report.native import load_report
+
+    configure_logging(verbose=verbose, debug=debug, quiet=quiet)
+    chosen = _chosen_formats(formats, output)
+    options = ScanOptions(
+        offline=offline,
+        vuln_sources=_vuln_sources(sources),
+        nvd_api_key=os.environ.get("NVD_API_KEY") or None,
+        epss=not no_epss,
+        kev=not no_kev,
+        derivative_fallback=not no_derivative_fallback,
+        eol=not no_eol,
+        cache_dir=_cache_dir(),
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        prefetch_intel=prefetch_intel,
+        cvss_impact_gate=not no_cvss_impact_gate,
+    )
+    report = run_rematch(load_report(report_json), options, strict=debug)
+    render_opts = RenderOptions(
+        cdx_spec=cdx_spec.value, vex_not_affected_unreachable=vex_unreachable_not_affected
+    )
+    _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose)
+    if policy_violated(report, fail_on):
+        raise typer.Exit(EXIT_POLICY)
+
+
+def _chosen_formats(formats: list[Format] | None, output: str | None) -> list[Format]:
+    """The requested formats, de-duplicated and checked against ``--output``."""
+    chosen = list(dict.fromkeys(formats or []))
+    if output == "-" and len(chosen) != 1:
+        raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
+    missing = [f.value for f in chosen if f.value not in _available_formats()]
+    if missing:
+        raise typer.BadParameter(
+            f"format(s) not available in this installation: {', '.join(missing)}"
+        )
+    return chosen
+
+
+def _vuln_sources(sources: str) -> tuple[str, ...]:
+    """``--sources osv,arch`` as a tuple (``none`` disables matching)."""
+    chosen = tuple(s for s in (x.strip().lower() for x in sources.split(",")) if s and s != "none")
+    unknown = set(chosen) - {"osv", "arch", "nvd"}
+    if unknown:
+        raise typer.BadParameter(f"unknown source(s): {', '.join(sorted(unknown))}")
+    return chosen
+
+
+def _emit(
+    report: Report,
+    chosen: list[Format],
+    output: str | None,
+    render_opts: RenderOptions,
+    *,
+    quiet: bool,
+    verbose: bool,
+    notes: list[tuple[str, str]] | None = None,
+) -> None:
+    """Print the console summary and write the chosen formats (``-o -``: stdout)."""
+    from startup_sbom.report import FORMATS, print_console, render, write_reports
+
     if output == "-":
         if chosen[0] is Format.pdf:
             from startup_sbom.report import render_bytes
@@ -348,20 +474,18 @@ def scan(
         else:
             sys.stdout.write(render(report, chosen[0].value, render_opts))
             sys.stdout.flush()
-    else:
+        return
+    if not quiet:
+        print_console(report, Console(), verbose=verbose)
+        _print_analyst_notes(notes or [], Console())
+    if chosen:
+        out_dir = Path(output or "startup-sbom-out")
+        outputs = {f.value: out_dir / FORMATS[f.value].default_filename for f in chosen}
+        written = write_reports(report, outputs, render_opts)
         if not quiet:
-            print_console(report, Console(), verbose=verbose)
-            _print_analyst_notes(analyst_notes, Console())
-        if chosen:
-            out_dir = Path(output or "startup-sbom-out")
-            outputs = {f.value: out_dir / FORMATS[f.value].default_filename for f in chosen}
-            written = write_reports(report, outputs, render_opts)
-            if not quiet:
-                for path in written:
-                    err.print(f"wrote {path}", markup=False, highlight=False)
-
-    if policy_violated(report, fail_on):
-        raise typer.Exit(EXIT_POLICY)
+            err = Console(stderr=True)
+            for path in written:
+                err.print(f"wrote {path}", markup=False, highlight=False)
 
 
 def _scan_with_dashboard(

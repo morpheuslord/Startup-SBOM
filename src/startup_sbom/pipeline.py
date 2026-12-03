@@ -1,4 +1,12 @@
-"""Scan orchestration: target → inventory → services → linkage → vulns → threats → chains."""
+"""Scan orchestration: target → inventory → services → linkage → vulns → threats → chains.
+
+A scan runs in two halves.  The *inventory* half reads the target (OS, packages,
+services, binaries, language packages, supply-chain provenance) and records what
+the rest needs in ``report.inventory``.  The *assessment* half (vulnerability
+matching, EOL, supply-chain reach, threats, intel, chains, explanations) reads only
+the report.  :func:`rematch` runs the assessment half again on a stored report,
+without the target.
+"""
 
 from __future__ import annotations
 
@@ -7,18 +15,20 @@ import threading
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from startup_sbom import __version__
 from startup_sbom.context import ScanContext, ScanOptions
-from startup_sbom.errors import ScanCancelledError
+from startup_sbom.errors import ScanCancelledError, TargetError
 from startup_sbom.log import capture_ops
 from startup_sbom.models import (
     Activation,
     Binary,
     Coverage,
+    Inventory,
     Package,
     Report,
     ScanMetadata,
@@ -26,11 +36,17 @@ from startup_sbom.models import (
     Severity,
     SSVCDecision,
     Summary,
+    SupplyChain,
+    SupplyChainInventory,
     VulnStatus,
 )
 from startup_sbom.net import HttpClient
 from startup_sbom.pkgdb.base import PackageRecord
 from startup_sbom.pkgdb.ownership import FileOwnerIndex
+
+if TYPE_CHECKING:
+    from startup_sbom.sources import AcquiredTarget
+    from startup_sbom.supplychain.graph import RunningSet
 
 log = logging.getLogger(__name__)
 
@@ -65,15 +81,12 @@ class ActivityEvent:
 ActivityFn = Callable[[ActivityEvent], None]
 
 
-def _stage_count(options: ScanOptions) -> int:
-    optional = (
-        options.language_packages,
-        bool(options.vuln_sources),
-        options.eol,
-        options.prefetch_intel,
-        options.mode != "static",
-    )
-    return 8 + sum(optional)
+def _stage_count(options: ScanOptions, *, inventory: bool = True) -> int:
+    """Stages a scan runs; with ``inventory=False`` only those a rematch runs."""
+    assessment = 4 + sum((bool(options.vuln_sources), options.eol, options.prefetch_intel))
+    if not inventory:
+        return assessment
+    return assessment + 5 + sum((options.language_packages, options.mode != "static"))
 
 
 class _Stages:
@@ -87,6 +100,7 @@ class _Stages:
         strict: bool,
         cancel: threading.Event | None = None,
         activity: ActivityFn | None = None,
+        total: int | None = None,
     ) -> None:
         self.ctx = ctx
         self.progress = progress
@@ -95,7 +109,8 @@ class _Stages:
         self.strict = strict
         self.cancel = cancel
         self.index = 0
-        self.total = _stage_count(ctx.options)
+        self.total = _stage_count(ctx.options) if total is None else total
+        self.failed: list[str] = []
 
     @contextmanager
     def stage(self, title: str) -> Iterator[None]:
@@ -114,9 +129,20 @@ class _Stages:
             if self.strict:
                 raise
             log.debug("stage %r failed", title, exc_info=True)
+            self.failed.append(title)
             self.ctx.warn(f"{title} failed: {type(exc).__name__}: {exc}")
             self.emit("stage-failed", f"{type(exc).__name__}: {exc}")
             self.ctx.limit(f"{title} did not complete; results are partial")
+
+    @contextmanager
+    def observed(self) -> Iterator[None]:
+        """Route warnings and raw operations to the activity sink while stages run."""
+        if self.activity is None:
+            yield
+            return
+        self.ctx.on_warning = lambda message: self.emit("warning", message)
+        with capture_ops(lambda rec: self.emit("op", rec.getMessage())):
+            yield
 
     def emit(self, kind: str, message: str, **data: object) -> None:
         """Send an activity event for the current stage (never raises)."""
@@ -145,6 +171,21 @@ class _Stages:
         self.emit("digest", message, **data)
 
 
+@contextmanager
+def _client(http: HttpClient | None, options: ScanOptions) -> Iterator[HttpClient]:
+    """The caller's HTTP client, or one owned (and closed) here."""
+    if http is not None:
+        yield http
+        return
+    client = HttpClient(
+        offline=options.offline, cache_dir=options.cache_dir, timeout=options.http_timeout
+    )
+    try:
+        yield client
+    finally:
+        client.close()
+
+
 def scan(
     target: str,
     options: ScanOptions | None = None,
@@ -168,53 +209,146 @@ def scan(
 
     options = options or ScanOptions()
     started = datetime.now(UTC)
-    owns_http = http is None
-    client = http or HttpClient(
-        offline=options.offline, cache_dir=options.cache_dir, timeout=options.http_timeout
-    )
-    try:
-        with open_target(target, platform=options.platform) as acquired:
-            ctx = ScanContext(fs=acquired.fs, options=options, container=acquired.container)
-            report = Report(
-                metadata=ScanMetadata(
-                    tool_version=__version__,
-                    scan_id=str(uuid.uuid4()),
-                    started=started,
-                    target=acquired.target,
-                ),
-                container=acquired.container,
-            )
-            stages = _Stages(ctx, progress, strict=strict, cancel=cancel, activity=activity)
-            if activity is not None:
-                ctx.on_warning = lambda message: stages.emit("warning", message)
-            capture = (
-                capture_ops(lambda rec: stages.emit("op", rec.getMessage()))
-                if activity is not None
-                else nullcontext()
-            )
-            with capture:
-                _run(report, ctx, client, stages, acquired.live_host)
-            report.warnings = sorted(
-                set(ctx.warnings + acquired.fs.warnings + list(acquired.warnings))
-            )
-            report.metadata.coverage.limitations = sorted(set(ctx.limitations))
-    finally:
-        if owns_http:
-            client.close()
-    report.metadata.finished = datetime.now(UTC)
+    with (
+        _client(http, options) as client,
+        open_target(target, platform=options.platform) as acquired,
+    ):
+        report, _ = _scan_acquired(
+            acquired, options, client, started, progress, strict, cancel, activity
+        )
     return report
 
 
-def _run(
-    report: Report, ctx: ScanContext, http: HttpClient, stages: _Stages, live_host: bool
-) -> None:
-    from startup_sbom import binaries, distro, initsys, langpkgs, pkgdb, threat, vulns
+def rematch(
+    report: Report,
+    options: ScanOptions | None = None,
+    *,
+    http: HttpClient | None = None,
+    progress: ProgressFn | None = None,
+    strict: bool = False,
+    cancel: threading.Event | None = None,
+    activity: ActivityFn | None = None,
+) -> Report:
+    """Re-run vulnerability matching and every later stage on the inventory in ``report``.
+
+    Nothing is read from the target, which need not exist any more, and ``report``
+    is not modified.  With the same vulnerability data and options the result equals
+    a fresh scan of the target, apart from its scan id and timestamps.  Raises
+    :class:`~startup_sbom.errors.TargetError` when ``report`` has no inventory
+    (reports written before schema 2.3).
+    """
+    from startup_sbom.rootfs import DetachedRootFS
+
+    stored = report.inventory
+    if stored is None:
+        raise TargetError(
+            "the report has no inventory section (it predates report schema 2.3); "
+            "scan the target again to get one"
+        )
+    options = options or ScanOptions()
+    fresh = _from_inventory(report, stored)
+    ctx = ScanContext(
+        fs=DetachedRootFS(),
+        options=options,
+        os=fresh.os,
+        container=fresh.container,
+        warnings=list(stored.warnings),
+        limitations=list(stored.limitations),
+    )
+    if stored.tool_version != __version__:
+        ctx.warn(
+            f"inventory taken by startup-sbom {stored.tool_version}; scan the target again "
+            f"to apply the inventory changes of {__version__}"
+        )
+    stages = _Stages(
+        ctx,
+        progress,
+        strict=strict,
+        cancel=cancel,
+        activity=activity,
+        total=_stage_count(options, inventory=False),
+    )
+    with _client(http, options) as client, stages.observed():
+        _assess(fresh, ctx, client, stages, None)
+    fresh.metadata.finished = datetime.now(UTC)
+    return fresh
+
+
+def _from_inventory(report: Report, stored: Inventory) -> Report:
+    """A new report holding deep copies of the inventory of ``report`` and nothing else."""
+    cov = report.metadata.coverage
+    return Report(
+        metadata=ScanMetadata(
+            tool_version=__version__,
+            scan_id=str(uuid.uuid4()),
+            started=datetime.now(UTC),
+            target=report.metadata.target.model_copy(deep=True),
+            coverage=Coverage(
+                package_databases=list(cov.package_databases),
+                init_systems=list(cov.init_systems),
+                analysis_mode=cov.analysis_mode,
+                runtime_probes=list(cov.runtime_probes),
+            ),
+        ),
+        os=report.os.model_copy(deep=True, update={"eol": None}),
+        container=report.container.model_copy(deep=True) if report.container else None,
+        packages=[p.model_copy(deep=True) for p in report.packages],
+        services=[s.model_copy(deep=True) for s in report.services],
+        binaries=[b.model_copy(deep=True) for b in report.binaries],
+        inventory=stored.model_copy(deep=True),
+    )
+
+
+def _scan_acquired(
+    acquired: AcquiredTarget,
+    options: ScanOptions,
+    http: HttpClient,
+    started: datetime,
+    progress: ProgressFn | None,
+    strict: bool,
+    cancel: threading.Event | None,
+    activity: ActivityFn | None,
+) -> tuple[Report, bool]:
+    """Full scan of an opened target; the flag says whether every inventory stage ran."""
+    ctx = ScanContext(fs=acquired.fs, options=options, container=acquired.container)
+    report = Report(
+        metadata=ScanMetadata(
+            tool_version=__version__,
+            scan_id=str(uuid.uuid4()),
+            started=started,
+            target=acquired.target,
+        ),
+        container=acquired.container,
+    )
+    stages = _Stages(ctx, progress, strict=strict, cancel=cancel, activity=activity)
+    with stages.observed():
+        supply, running = _inventory(report, ctx, stages, acquired.live_host)
+        complete = not stages.failed
+        report.inventory = Inventory(
+            scan_id=report.metadata.scan_id,
+            started=started,
+            tool_version=__version__,
+            warnings=sorted(set(ctx.warnings + acquired.fs.warnings + list(acquired.warnings))),
+            limitations=sorted(set(ctx.limitations)),
+            supply_chain=supply,
+        )
+        # From here on a scan and a rematch run the same code on the same state.
+        ctx.warnings = list(report.inventory.warnings)
+        _assess(report, ctx, http, stages, running)
+    report.metadata.finished = datetime.now(UTC)
+    return report, complete
+
+
+def _inventory(
+    report: Report, ctx: ScanContext, stages: _Stages, live_host: bool
+) -> tuple[SupplyChainInventory, RunningSet | None]:
+    """The stages that read the target; fills ``os``, packages, services and binaries."""
+    from startup_sbom import binaries, distro, initsys, langpkgs, pkgdb
     from startup_sbom import digest as dg
     from startup_sbom import supplychain as sc
 
     opts = ctx.options
     coverage: Coverage = report.metadata.coverage
-    coverage.offline = opts.offline
     records: list[PackageRecord] = []
     dbs: list[str] = []
     owners = FileOwnerIndex(ctx.fs)
@@ -225,12 +359,6 @@ def _run(
     with stages.stage("Identifying operating system"):
         ctx.os = distro.identify(ctx.fs)
         report.os = ctx.os
-        coverage.vulnerability_ecosystems = list(ctx.os.vuln_ecosystems)
-        if not opts.derivative_fallback:
-            fallback = distro.derivative_fallback_ecosystem(ctx.os)
-            coverage.vulnerability_ecosystems = [
-                e for e in coverage.vulnerability_ecosystems if e != fallback
-            ]
         stages.digest(dg.os_digest, ctx.os)
 
     with stages.stage("Reading package databases"):
@@ -299,6 +427,36 @@ def _run(
     report.services = services
     report.binaries = list(bins.values())
 
+    supply, running = SupplyChainInventory(), None
+    with stages.stage("Analysing supply chain"):
+        supply, running = sc.survey(report, records, ctx, owners, unmanaged_executables=unmanaged)
+        stages.digest(dg.supply_chain_digest, SupplyChain(findings=supply.findings))
+    return supply, running
+
+
+def _assess(
+    report: Report,
+    ctx: ScanContext,
+    http: HttpClient,
+    stages: _Stages,
+    running: RunningSet | None,
+) -> None:
+    """The stages that only read the report: shared by scans and rematches."""
+    from startup_sbom import digest as dg
+    from startup_sbom import distro, threat, vulns
+    from startup_sbom import supplychain as sc
+
+    opts = ctx.options
+    coverage: Coverage = report.metadata.coverage
+    coverage.offline = opts.offline
+    coverage.vulnerability_ecosystems = list(ctx.os.vuln_ecosystems)
+    if not opts.derivative_fallback:
+        fallback = distro.derivative_fallback_ecosystem(ctx.os)
+        coverage.vulnerability_ecosystems = [
+            e for e in coverage.vulnerability_ecosystems if e != fallback
+        ]
+    supply = report.inventory.supply_chain if report.inventory else SupplyChainInventory()
+
     if opts.vuln_sources:
         with stages.stage("Matching vulnerabilities"):
             report.vulnerabilities = vulns.match_vulnerabilities(ctx, report.packages, http)
@@ -316,11 +474,9 @@ def _run(
             report.os.eol = sc.eol.lookup_eol(ctx.os, http)
             stages.digest(dg.eol_digest, report.os.eol)
 
-    with stages.stage("Analysing supply chain"):
-        report.supply_chain = sc.analyze(
-            report, records, ctx, owners, unmanaged_executables=unmanaged
-        )
-        stages.digest(dg.supply_chain_digest, report)
+    with stages.stage("Tracing supply-chain blast radius"):
+        report.supply_chain = sc.assess(report, supply, ctx, running)
+        stages.digest(dg.supply_chain_digest, report.supply_chain)
 
     with stages.stage("Reversing vulnerabilities into threats"):
         report.threats = threat.reverse_vulnerabilities(report, ctx)
@@ -343,7 +499,7 @@ def _run(
     with stages.stage("Explaining results"):
         _explain(report)
 
-    _finalize(report)
+    _finalize(report, ctx)
 
 
 def _chroot_probes(
@@ -433,8 +589,10 @@ def _dedupe_packages(records: list[PackageRecord], ctx: ScanContext) -> list[Pac
 _ACTIVE = (VulnStatus.AFFECTED, VulnStatus.NO_FIX_AVAILABLE, VulnStatus.UNDER_INVESTIGATION)
 
 
-def _finalize(report: Report) -> None:
-    """Sort everything canonically and compute the summary."""
+def _finalize(report: Report, ctx: ScanContext) -> None:
+    """Collect warnings and limitations, sort everything canonically, compute the summary."""
+    report.warnings = sorted(set(ctx.warnings + report.warnings))
+    report.metadata.coverage.limitations = sorted(set(ctx.limitations))
     report.packages.sort(key=lambda p: (p.type.value, p.name, p.id))
     report.services.sort(key=lambda s: s.id)
     report.binaries.sort(key=lambda b: b.path)

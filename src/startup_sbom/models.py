@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -573,6 +573,19 @@ class SupplyChain(_Model):
     edges: list[GraphEdge] = Field(default_factory=list)
 
 
+class SupplyChainInventory(_Model):
+    """Supply-chain facts that can only be read from the target.
+
+    Kept in the report so the matching-dependent half of the supply-chain analysis
+    (blast radius, vendor summaries, the graph) can run again without the target.
+    """
+
+    findings: list[SupplyChainFinding] = Field(default_factory=list)  # repos, integrity, unmanaged
+    vendors: dict[str, str] = Field(default_factory=dict)  # Package.id -> vendor
+    file_owners: dict[str, str] = Field(default_factory=dict)  # running file -> Package.id
+    paths: dict[str, str] = Field(default_factory=dict)  # in-image path -> canonical, if different
+
+
 # --------------------------------------------------------------------------- intel
 class ExploitRef(_Model):
     source: str  # exploitdb | metasploit | nuclei
@@ -912,6 +925,22 @@ class ScanMetadata(_Model):
     coverage: Coverage = Field(default_factory=Coverage)
 
 
+class Inventory(_Model):
+    """What the stages after the inventory need that the rest of the report does not hold.
+
+    ``startup-sbom rematch`` rebuilds a report from this section plus ``os``,
+    ``container``, ``packages``, ``services``, ``binaries`` and the inventory parts of
+    ``metadata.coverage``, then re-runs matching and everything after it.
+    """
+
+    scan_id: str  # the scan that read the target
+    started: datetime
+    tool_version: str
+    warnings: list[str] = Field(default_factory=list)  # raised while reading the target
+    limitations: list[str] = Field(default_factory=list)
+    supply_chain: SupplyChainInventory = Field(default_factory=SupplyChainInventory)
+
+
 class Report(_Model):
     metadata: ScanMetadata
     os: OSInfo = Field(default_factory=OSInfo)
@@ -930,6 +959,7 @@ class Report(_Model):
     explanations: Explanations | None = None
     ai: AIAssessment | None = None
     warnings: list[str] = Field(default_factory=list)
+    inventory: Inventory | None = None  # absent in reports written before schema 2.3
 
     def package_by_id(self) -> dict[str, Package]:
         return {p.id: p for p in self.packages}

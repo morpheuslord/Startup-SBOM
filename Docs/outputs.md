@@ -41,6 +41,21 @@ The human-readable reports carry two items that come from the threat model and t
 * **Trigger column.** The threat tables of the console, Markdown and HTML reports have a *Trigger* column with each threat's strongest trigger — `kind subject (fired by)`, plus `+N` when there are more, e.g. `setuid /usr/bin/passwd (local user) +2` or `boot systemd:ssh.service (network)` — and `none` when nothing on the system runs the vulnerable code. See [Triggers](vulnerabilities-and-threats.md#triggers).
 * **Analysis mode.** The coverage section starts with an *Analysis mode* line: `static`, or `chroot (sandboxed probes: loader, packages, systemd)` when [chroot mode](chroot-mode.md) ran.
 
+## Native report schema 2.3
+
+`metadata.schema_version` is `2.3`. Compared with 2.2 it adds one optional top-level section, `inventory`, which holds what [`startup-sbom rematch`](rematch.md) needs besides `os`, `container`, `packages`, `services`, `binaries` and the inventory parts of `metadata.coverage`:
+
+| Field | Meaning |
+|---|---|
+| `inventory.scan_id`, `inventory.started`, `inventory.tool_version` | the scan that read the target; a rematch keeps them, so you can tell a re-check from a fresh scan |
+| `inventory.warnings`, `inventory.limitations` | the warnings and coverage limitations raised while reading the target (matching ones are recomputed) |
+| `inventory.supply_chain.findings` | provenance findings that need the target: repositories, signing keys, file integrity, unmanaged code |
+| `inventory.supply_chain.vendors` | `Package.id` → vendor, as attributed with the repository trust data of the target |
+| `inventory.supply_chain.file_owners` | running file → owning `Package.id` |
+| `inventory.supply_chain.paths` | in-image path → canonical path, only where symlinks made them differ |
+
+Reports written before 2.3 have no `inventory` and cannot be re-matched; scan the target again. The section is additive, so a 2.3 reader still reads 2.2 reports.
+
 ## Native report schema 2.2
 
 `metadata.schema_version` is `2.2`. Compared with 2.1 it adds:

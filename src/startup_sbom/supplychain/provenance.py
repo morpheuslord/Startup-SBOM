@@ -165,7 +165,7 @@ _PKG_FLAG_KINDS: tuple[tuple[str, str, Severity, Severity, str], ...] = (
 )
 
 
-def build_findings(
+def target_findings(
     report: Report,
     repos: RepoAnalysis,
     running: RunningSet,
@@ -175,12 +175,12 @@ def build_findings(
     fs: RootFS | None = None,
     ownership_known: bool = True,
 ) -> list[SupplyChainFinding]:
-    """All provenance findings for ``report``, sorted by severity, kind and subject.
+    """Findings that need the target: repositories, signing keys, integrity, unmanaged code.
 
     ``ownership_known`` enables flagging running files without an owner as
     unmanaged (disable it when the package databases record no file lists).
-    Adds ``modified_file`` / ``suspicious_version`` to the affected packages'
-    ``provenance_flags`` in place.
+    Adds ``modified_file`` to the affected packages' ``provenance_flags`` in place.
+    Pass the result to :func:`report_findings` for the complete, sorted list.
     """
     pkgs = report.package_by_id()
     boot = running.boot_packages
@@ -329,6 +329,20 @@ def build_findings(
 
     # unmanaged code
     findings.extend(_unmanaged_findings(running, unmanaged_executables, fs, infer=ownership_known))
+    return findings
+
+
+def report_findings(
+    report: Report, running: RunningSet, found: Iterable[SupplyChainFinding]
+) -> list[SupplyChainFinding]:
+    """``found`` plus the findings the report alone yields, sorted by severity, kind, subject.
+
+    These are known-compromised releases, an end-of-life distribution, embedded
+    language packages and vendor concentration; none of them reads the target, so a
+    rematch recomputes them.  Adds ``suspicious_version`` to the affected packages'
+    ``provenance_flags`` in place.
+    """
+    findings = list(found)
 
     # known-compromised releases
     for p in sorted(report.packages, key=lambda x: x.id):
