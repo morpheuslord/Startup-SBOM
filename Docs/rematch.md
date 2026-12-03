@@ -9,11 +9,13 @@ Startup-SBOM splits the work so you don't have to:
 * `startup-sbom scan --result-cache` does the same on its own when it sees an archive or
   image it has already inventoried.
 
-Both re-run vulnerability matching, EPSS/KEV enrichment, the end-of-life check,
-supply-chain blast radius, threat reversal with SSVC, intel prefetch (if asked) and
-attack chains. They skip everything that reads the target: OS identification, package
-databases, services, executables and libraries, language packages and repository
-provenance.
+Both re-run vulnerability matching, EPSS/KEV enrichment, VEX (`--vex`, vendor feeds),
+the end-of-life check, supply-chain blast radius, threat reversal with SSVC, intel
+prefetch (if asked) and attack chains, including the cloud-credential step (R13). They
+skip everything that reads the target: OS and identity hints, package databases,
+services, executables and libraries, language packages, repository provenance and, for
+`host:`, the live `/proc` evidence. Those come from the stored report, so a rematched
+`host:` report describes the processes as they were when the scan ran.
 
 ## `startup-sbom rematch`
 
@@ -26,9 +28,12 @@ startup-sbom rematch inventory/report.json -f json -f sarif -o today/ --fail-on 
 ```
 
 `rematch` takes the matching options of `scan` (`--offline`, `--sources`, `--no-epss`,
-`--no-kev`, `--no-derivative-fallback`, `--no-eol`, `--prefetch-intel`,
-`--no-cvss-impact-gate`, `--vex-unreachable-not-affected`), the output options
-(`-f`, `-o`, `--cdx-spec`) and `--fail-on`, `-q`, `-v`, `--debug`. Exit codes are the
+`--no-kev`, `--no-derivative-fallback`, `--vex`, `--vendor-vex/--no-vendor-vex`,
+`--no-eol`, `--prefetch-intel`, `--no-cvss-impact-gate`,
+`--vex-unreachable-not-affected`), the output options (`-f`, `-o`, `--cdx-spec`,
+`--sbom` to enrich another tool's SBOM, which defaults to `-f cyclonedx` as in `scan`)
+and `--fail-on`, `-q`, `-v`, `--debug`. VEX is applied at rematch time: pass the same
+`--vex` files to get the same verdicts, or new ones to apply them without re-scanning. Exit codes are the
 same as for `scan`; a file that is not a report of this schema version, or a report
 without an inventory, is a usage error (exit code `2`).
 
@@ -63,7 +68,7 @@ always matched with the options and vulnerability data of the current run.
 | Target | Identified by | What a cache hit skips |
 |---|---|---|
 | `tar:`, `oci-archive:`, `docker-archive:` file, auto-detected archive | SHA-256 of the file | opening the archive and every inventory stage |
-| `oci-dir:`, `docker-archive:` directory, `docker-image:` and other engine images | image manifest digest (config digest when there is no manifest) | every inventory stage; the image is still opened or exported to learn its digest |
+| `oci-dir:`, `docker-archive:` directory, `registry:`, `docker-image:` and other engine images | image manifest digest (config digest when there is no manifest) | every inventory stage; the image is still pulled, opened or exported to learn its digest |
 | `dir:`, `host:`, running containers | not cached: their content can change under the same name | nothing |
 
 The inventory options are `--no-language-packages`, `--no-link-analysis`,

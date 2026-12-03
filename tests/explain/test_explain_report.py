@@ -176,3 +176,38 @@ def test_intel_summary_wording() -> None:
     )
     bundle = explaindata.sshd_intel()
     assert intel_summary(bundle, kev=True).endswith(", KEV")
+
+
+def test_vex_statements_are_cited_in_threat_evidence(ctx: ScanContext) -> None:
+    from startup_sbom.models import EvidenceKind, VexClaim, VexOrigin, VulnStatus
+
+    rep = explaindata.regresshion_pkexec(ctx, kev_sshd=True)
+    sshd = next(v for v in rep.vulnerabilities if v.id == "CVE-2024-6387")
+    sshd.vex = [
+        VexClaim(
+            origin=VexOrigin.VENDOR,
+            author="Red Hat Product Security",
+            source="https://security.access.redhat.com/data/csaf/v2/vex/2024/cve-2024-6387.json",
+            status=VulnStatus.NOT_AFFECTED,
+            product="red_hat_enterprise_linux_9:openssh",
+            applied=False,
+            note="not applied: the CVE is in CISA KEV",
+        ),
+        VexClaim(
+            origin=VexOrigin.USER,
+            source="ours.json (sha256:0123456789ab)",
+            status=VulnStatus.AFFECTED,
+            product="pkg:deb/debian/openssh-server",
+        ),
+    ]
+    explain_report(rep)
+    facts = {e.statement: e for e in rep.evidence}
+    vendor = facts[
+        "Red Hat Product Security VEX: not_affected (not applied: the CVE is in CISA KEV)"
+    ]
+    assert vendor.kind is EvidenceKind.ADVISORY
+    assert facts["user VEX: affected"].kind is EvidenceKind.USER_INPUT
+    match = next(
+        d for d in rep.derivations if d.rule == "vuln.match" and "CVE-2024-6387" in d.conclusion
+    )
+    assert vendor.id in match.premises

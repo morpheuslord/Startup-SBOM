@@ -47,6 +47,7 @@ class FileStat:
     xattrs: dict[str, bytes] = field(default_factory=dict)
     hardlink_of: str | None = None
     layer: int | None = None
+    inode: int | None = None  # only for directory roots (the live host); archives have none
 
     @property
     def is_dir(self) -> bool:

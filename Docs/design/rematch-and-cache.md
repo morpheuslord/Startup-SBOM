@@ -54,6 +54,24 @@ so `paths` is usually empty; a dedicated test covers the case where it is not.
 `inventory.scan_id/started/tool_version` name the scan that read the target and survive
 rematches.
 
+## Stages added later (identity, VEX, runtime evidence, registry)
+
+* **Identity hints** are read in the OS stage and stored in `report.identity`, so the
+  cloud-credential chain step (R13) and `terminal_privilege` come out the same in a
+  rematch.
+* **VEX** (`--vex`, vendor feeds) is applied inside vulnerability matching: assessment
+  side. `rematch` takes `--vex` / `--vendor-vex`; the verdicts follow the files passed
+  to the run, not the ones the original scan saw.
+* **Runtime evidence** (`host:` only) reads `/proc`, so it moved into the inventory half
+  (it used to run after matching). `loaded_in_memory` evidence is kept in
+  `inventory.evidence`, `stale_library` findings in `inventory.supply_chain.findings`
+  with the packages each names in `inventory.supply_chain.stale_packages`. The one part
+  that depended on matching, raising a finding to high when its code is vulnerable, is
+  `RuntimeEvidence.rate()`, run in the blast-radius stage of scans and rematches alike.
+* **`registry:`** images get their identity from the manifest digest after the pull,
+  like engine images; nothing is cached before that digest is known.
+* The **`--sbom` overlay** is render-time and works unchanged with `rematch`.
+
 ## Making "rematch never reads the target" true
 
 A rematch runs with `DetachedRootFS`, whose primitives raise `TargetError`. It is

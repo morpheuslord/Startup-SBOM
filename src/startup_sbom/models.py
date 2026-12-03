@@ -160,6 +160,20 @@ class SSVCDecision(StrEnum):
     ACT = "Act"
 
 
+class TerminalPrivilege(StrEnum):
+    """Strongest privilege an attack chain leaves the attacker holding (weakest first).
+
+    A fixed vocabulary for consumers such as cloudg: chain goals like
+    ``persistence`` or ``cloud_credentials`` are outcomes, not privileges, so a
+    chain ending there still reports the privilege it passed through.
+    """
+
+    USER = "user"  # an unprivileged local account
+    ROOT = "root"
+    CONTAINER_ESCAPE = "container_escape"
+    HOST = "host"
+
+
 # --------------------------------------------------------------------------- system
 class EOLInfo(_Model):
     product: str
@@ -222,6 +236,29 @@ class ContainerInfo(_Model):
     readonly_rootfs: bool | None = None
 
 
+class IdentityHints(_Model):
+    """Who the scanned system is, so other tools can join the report to their inventory.
+
+    Every field is a hint read from the target (or from how it was acquired); none
+    is verified against the cloud.  Credential files are only checked for presence;
+    their contents are never read.
+    """
+
+    cloud_provider: str | None = None  # aws | gcp | azure | oracle | alibaba | openstack | ...
+    instance_id: str | None = None  # cloud-init instance id, e.g. i-0abc...
+    account_id: str | None = None  # cloud account / project, when instance data records it
+    region: str | None = None
+    availability_zone: str | None = None
+    cloud_image_id: str | None = None  # provider image id, e.g. ami-0abc...
+    image_id: str | None = None  # image name the build recorded (/etc/image-id, IMAGE_ID=...)
+    image_version: str | None = None
+    image_digest: str | None = None  # OCI manifest digest (container and image targets)
+    image_reference: str | None = None  # image name as acquired (container and image targets)
+    cloud_agents: list[str] = Field(default_factory=list)  # amazon-ssm-agent, waagent, ...
+    credential_files: list[str] = Field(default_factory=list)  # presence only, never read
+    evidence: list[str] = Field(default_factory=list)  # in-image paths the hints came from
+
+
 # --------------------------------------------------------------------------- packages
 class Package(_Model):
     """An installed package (OS or language ecosystem)."""
@@ -253,6 +290,9 @@ class Package(_Model):
     location: str | None = None  # database or manifest that recorded it
     provenance_flags: list[str] = Field(default_factory=list)
     properties: dict[str, str] = Field(default_factory=dict)
+    # host: mode only: what live processes map this package's code into memory.
+    loaded_by: list[str] = Field(default_factory=list)  # Service.id, unit or "process:<name>"
+    evidence: list[str] = Field(default_factory=list)  # Evidence ids
 
 
 # --------------------------------------------------------------------------- services
@@ -374,6 +414,32 @@ class KEVInfo(_Model):
     forensic_triage: str | None = None
 
 
+class VexOrigin(StrEnum):
+    USER = "user"  # a --vex document supplied by the operator
+    VENDOR = "vendor"  # a distribution vendor feed (Red Hat, SUSE)
+
+
+class VexClaim(_Model):
+    """One VEX statement that matched a vulnerability on a package.
+
+    ``applied`` is False when the statement was cited but did not decide the status
+    (overridden by the operator's own VEX, or refused because the CVE is in CISA KEV);
+    ``note`` says why.
+    """
+
+    origin: VexOrigin
+    author: str | None = None
+    source: str  # feed document URL, or "<file name> (sha256:<digest>)" for --vex files
+    status: VulnStatus  # affected | not_affected | fixed | under_investigation
+    justification: str | None = None  # OpenVEX / CSAF justification label
+    statement: str | None = None  # impact statement or status notes
+    action: str | None = None  # action statement / remediation
+    product: str  # the product identifier the statement named
+    timestamp: str | None = None
+    applied: bool = True
+    note: str | None = None
+
+
 class Vulnerability(_Model):
     """A vulnerability matched against one installed package."""
 
@@ -398,6 +464,8 @@ class Vulnerability(_Model):
     references: list[str] = Field(default_factory=list)
     match_confidence: Confidence = Confidence.HIGH
     match_reason: str | None = None
+    vex: list[VexClaim] = Field(default_factory=list)  # matching VEX statements, cited
+    status_before_vex: VulnStatus | None = None  # matcher's status when VEX changed it
 
     @property
     def best_cvss(self) -> CVSSScore | None:
@@ -518,6 +586,7 @@ class AttackChain(_Model):
     mitigated: bool = False
     narrative: str
     explanation: Explanation | None = None
+    terminal_privilege: TerminalPrivilege | None = None  # None only in pre-2.3 reports
 
 
 # --------------------------------------------------------------------------- supply chain
@@ -584,6 +653,8 @@ class SupplyChainInventory(_Model):
     vendors: dict[str, str] = Field(default_factory=dict)  # Package.id -> vendor
     file_owners: dict[str, str] = Field(default_factory=dict)  # running file -> Package.id
     paths: dict[str, str] = Field(default_factory=dict)  # in-image path -> canonical, if different
+    #: stale_library finding id -> packages whose replaced code it found running (host: mode)
+    stale_packages: dict[str, list[str]] = Field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- intel
@@ -674,6 +745,7 @@ class EvidenceKind(StrEnum):
     CONTAINER_CONFIG = "container_config"
     USER_INPUT = "user_input"
     DEFAULT = "default"  # an assumption the tool made (always surfaced)
+    LOADED_IN_MEMORY = "loaded_in_memory"  # seen in /proc/<pid>/maps of the live host
 
 
 class Evidence(_Model):
@@ -764,6 +836,9 @@ class Fix(_Model):
     cost: float = 1.0
     breaks: list[str] = Field(default_factory=list)  # AttackStep ids
     resolves: list[str] = Field(default_factory=list)  # Threat ids
+    services: list[str] = Field(default_factory=list)  # Service ids a hardening fix changes
+    directives: list[str] = Field(default_factory=list)  # systemd [Service] lines it sets
+    version: str | None = None  # upgrade fixes: the smallest version fixing every threat
 
 
 class WhatIf(_Model):
@@ -881,7 +956,7 @@ class AIAssessment(_Model):
 
 # --------------------------------------------------------------------------- report
 class TargetInfo(_Model):
-    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | container
+    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | registry | container
     reference: str
     digest: str | None = None
     platform: str | None = None
@@ -895,6 +970,8 @@ class Coverage(_Model):
     offline: bool = False
     analysis_mode: str = "static"  # static | chroot
     runtime_probes: list[str] = Field(default_factory=list)  # chroot probes that ran
+    live_processes: int | None = None  # host: mode: processes whose memory maps were read
+    vex_sources: list[str] = Field(default_factory=list)  # VEX documents and feeds consulted
     limitations: list[str] = Field(default_factory=list)
 
 
@@ -938,6 +1015,7 @@ class Inventory(_Model):
     tool_version: str
     warnings: list[str] = Field(default_factory=list)  # raised while reading the target
     limitations: list[str] = Field(default_factory=list)
+    evidence: list[Evidence] = Field(default_factory=list)  # e.g. loaded_in_memory (host: mode)
     supply_chain: SupplyChainInventory = Field(default_factory=SupplyChainInventory)
 
 
@@ -945,6 +1023,7 @@ class Report(_Model):
     metadata: ScanMetadata
     os: OSInfo = Field(default_factory=OSInfo)
     container: ContainerInfo | None = None
+    identity: IdentityHints | None = None
     summary: Summary = Field(default_factory=Summary)
     packages: list[Package] = Field(default_factory=list)
     services: list[Service] = Field(default_factory=list)

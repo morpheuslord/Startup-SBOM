@@ -147,6 +147,83 @@ def test_cdx_serial_is_deterministic(report: Report) -> None:
     assert a != b
 
 
+# --------------------------------------------------------------------------- metadata (C2)
+@pytest.mark.parametrize(
+    ("kind", "phase"),
+    [
+        ("dir", "post-build"),
+        ("tar", "post-build"),
+        ("docker-archive", "post-build"),
+        ("oci-dir", "post-build"),
+        ("oci-archive", "post-build"),
+        ("host", "operations"),
+        ("container", "operations"),
+        ("something-new", "post-build"),
+    ],
+)
+@pytest.mark.parametrize("spec", sorted(SPECS))
+def test_cyclonedx_lifecycle_by_target(report: Report, kind: str, phase: str, spec: str) -> None:
+    report.metadata.target.kind = kind
+    text = render(report, "cyclonedx", RenderOptions(cdx_spec=spec))
+    _cdx_valid(text, spec)
+    assert json.loads(text)["metadata"]["lifecycles"] == [{"phase": phase}]
+
+
+def test_cyclonedx_metadata_is_complete(report: Report) -> None:
+    bom = json.loads(render(report, "cyclonedx"))
+    assert bom["version"] == 1
+    assert uuid.UUID(bom["serialNumber"].removeprefix("urn:uuid:"))
+    assert bom["metadata"]["timestamp"].startswith(report.metadata.started.strftime("%Y-%m-%d"))
+    tool = bom["metadata"]["tools"]["components"][0]
+    assert (tool["name"], tool["version"]) == ("startup-sbom", report.metadata.tool_version)
+
+
+def test_bsi_properties_only_where_proven(report: Report) -> None:
+    from reportdata import LIBSSL, NGINX, SUDO
+
+    comps = {c["bom-ref"]: _props(c) for c in json.loads(render(report, "cyclonedx"))["components"]}
+    for ref in (SSHD, SUDO, LIBSSL, LZMA):  # read as an executable or a loaded library
+        assert comps[ref]["bsi:component:executable"] == ["executable"], ref
+    assert "bsi:component:executable" not in comps[NGINX]  # never read: no claim either way
+    values = {v for props in comps.values() for v in props.get("bsi:component:executable", [])}
+    assert values == {"executable"}  # "non-executable" is never claimed
+    assert not any("bsi:component:filename" in p for p in comps.values())  # no single-file pkgs
+    assert not any("bsi:component:effectiveLicence" in p for p in comps.values())
+
+
+def test_bsi_filename_for_single_file_language_packages(report: Report) -> None:
+    from startup_sbom.models import Package, PackageType
+
+    gomain = Package(
+        id="pkg:golang/example.com/tool@v1.2.3",
+        type=PackageType.GOLANG,
+        name="example.com/tool",
+        version="v1.2.3",
+        location="/usr/local/bin/tool",
+        properties={"main_module": "true"},
+    )
+    godep = gomain.model_copy(
+        update={"id": "pkg:golang/example.com/dep@v0.1.0", "properties": {}, "name": "dep"}
+    )
+    crate = gomain.model_copy(
+        update={
+            "id": "pkg:cargo/rg@14.1.0",
+            "type": PackageType.CARGO,
+            "location": "relative/not-absolute",
+            "properties": {"root_crate": "true"},
+        }
+    )
+    report.packages += [gomain, godep, crate]
+    text = render(report, "cyclonedx")
+    _cdx_valid(text, "1.6")
+    comps = {c["bom-ref"]: _props(c) for c in json.loads(text)["components"]}
+    assert comps[gomain.id]["bsi:component:filename"] == ["tool"]
+    assert comps[gomain.id]["bsi:component:archive"] == ["no archive"]
+    assert comps[gomain.id]["bsi:component:executable"] == ["executable"]
+    assert not any(k.startswith("bsi:") for k in comps[godep.id])  # a dependency is not the file
+    assert not any(k.startswith("bsi:") for k in comps[crate.id])  # no trustworthy path
+
+
 # --------------------------------------------------------------------------- VEX semantics
 def _cdx_vex(report: Report, **kw: Any) -> dict[str, dict[str, Any]]:
     doc = json.loads(render(report, "cdx-vex", RenderOptions(**kw)))

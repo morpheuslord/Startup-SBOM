@@ -23,6 +23,7 @@ from startup_sbom.vulns.kev import KEV_TTL, KEV_URL, load_kev, parse_kev
 from startup_sbom.vulns.normalize import is_cve, merge_vulnerabilities
 from startup_sbom.vulns.nvd import NvdSource
 from startup_sbom.vulns.osv import OS_TYPES, OsvSource, fallback_ecosystem
+from startup_sbom.vulns.vex import VENDOR_FEEDS, apply_vex
 
 KNOWN_SOURCES = ("osv", "arch", "nvd")
 _UNSUPPORTED = {
@@ -156,7 +157,8 @@ def match_vulnerabilities(
     if uncovered:
         _uncovered_limits(ctx, uncovered)
     merged = merge_vulnerabilities(results, {p.id: p.type for p in packages})
-    return enrich(ctx, merged, http)
+    # VEX comes after enrichment: its KEV safety rule needs the KEV flags
+    return apply_vex(ctx, enrich(ctx, merged, http), packages, http)
 
 
 def enrich(ctx: ScanContext, vulns: list[Vulnerability], http: HttpClient) -> list[Vulnerability]:
@@ -192,9 +194,12 @@ def enrich(ctx: ScanContext, vulns: list[Vulnerability], http: HttpClient) -> li
 
 
 # --------------------------------------------------------------------------- feeds
-def update_feeds(http: HttpClient, *, arch: bool = False) -> dict[str, str]:
-    """Refresh the KEV catalog and EPSS scores (and optionally the Arch tracker) in the
-    cache, for ``startup-sbom db update``.  Returns a status line per feed."""
+def update_feeds(
+    http: HttpClient, *, arch: bool = False, vendor_vex: bool = True
+) -> dict[str, str]:
+    """Refresh the KEV catalog, EPSS scores, the vendor VEX indexes and cached vendor VEX
+    documents (and optionally the Arch tracker) in the cache, for ``startup-sbom db
+    update``.  Returns a status line per feed."""
     status: dict[str, str] = {}
     try:
         cat = load_kev(http, force=True)
@@ -213,6 +218,9 @@ def update_feeds(http: HttpClient, *, arch: bool = False) -> dict[str, str]:
             status["arch"] = f"ok: {len(groups)} advisory groups"
         except NetworkError as exc:
             status["arch"] = f"error: {exc}"
+    if vendor_vex:
+        for feed in VENDOR_FEEDS.values():
+            status[feed.name] = feed.sync(http)
     return status
 
 
@@ -244,6 +252,8 @@ def feed_status(http: HttpClient) -> dict[str, str]:
             status["arch"] = f"cached: {len(groups)} advisory groups"
         except NetworkError:
             status["arch"] = "missing"
+        for feed in VENDOR_FEEDS.values():
+            status[feed.name] = feed.status(view)
     finally:
         view.close()
     return status

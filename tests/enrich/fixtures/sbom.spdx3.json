@@ -1,0 +1,106 @@
+{
+  "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+  "@graph": [
+    {
+      "type": "CreationInfo",
+      "@id": "_:creationinfo",
+      "specVersion": "3.0.1",
+      "created": "2026-11-20T09:30:00Z",
+      "createdBy": ["https://example.test/spdx/agent/builder"],
+      "createdUsing": ["https://example.test/spdx/tool/sbom-gen"]
+    },
+    {
+      "type": "Tool",
+      "spdxId": "https://example.test/spdx/tool/sbom-gen",
+      "creationInfo": "_:creationinfo",
+      "name": "sbom-gen-2.4.0"
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.test/spdx/agent/debian",
+      "creationInfo": "_:creationinfo",
+      "name": "Debian Project"
+    },
+    {
+      "type": "SpdxDocument",
+      "spdxId": "https://example.test/spdx/doc/rootfs-1",
+      "creationInfo": "_:creationinfo",
+      "name": "rootfs",
+      "rootElement": ["https://example.test/spdx/pkg/rootfs"],
+      "element": [
+        "https://example.test/spdx/pkg/rootfs",
+        "https://example.test/spdx/pkg/bash",
+        "https://example.test/spdx/pkg/openssh-server",
+        "https://example.test/spdx/pkg/ghost"
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.test/spdx/pkg/rootfs",
+      "creationInfo": "_:creationinfo",
+      "name": "rootfs",
+      "software_primaryPurpose": "container"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.test/spdx/pkg/bash",
+      "creationInfo": "_:creationinfo",
+      "name": "bash",
+      "software_packageVersion": "5.2.15-2",
+      "software_packageUrl": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12",
+      "suppliedBy": "https://example.test/spdx/agent/debian",
+      "software_primaryPurpose": "application",
+      "verifiedUsing": [
+        {
+          "type": "Hash",
+          "algorithm": "sha512",
+          "hashValue": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+        }
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.test/spdx/pkg/openssh-server",
+      "creationInfo": "_:creationinfo",
+      "name": "openssh-server",
+      "software_packageVersion": "1:9.2p1-2+deb12u3",
+      "externalIdentifier": [
+        {
+          "type": "ExternalIdentifier",
+          "externalIdentifierType": "packageUrl",
+          "identifier": "pkg:deb/debian/openssh-server@9.2p1-2%2Bdeb12u3?arch=amd64&epoch=1"
+        }
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.test/spdx/pkg/ghost",
+      "creationInfo": "_:creationinfo",
+      "name": "ghost",
+      "software_packageVersion": "1.0-1",
+      "software_packageUrl": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12"
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://example.test/spdx/license/gpl3",
+      "creationInfo": "_:creationinfo",
+      "simplelicensing_licenseExpression": "GPL-3.0-or-later"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.test/spdx/rel/1",
+      "creationInfo": "_:creationinfo",
+      "from": "https://example.test/spdx/pkg/bash",
+      "to": ["https://example.test/spdx/license/gpl3"],
+      "relationshipType": "hasDeclaredLicense"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.test/spdx/rel/2",
+      "creationInfo": "_:creationinfo",
+      "from": "https://example.test/spdx/pkg/openssh-server",
+      "to": ["https://example.test/spdx/pkg/bash", "https://example.test/spdx/pkg/nowhere"],
+      "relationshipType": "dependsOn"
+    }
+  ]
+}

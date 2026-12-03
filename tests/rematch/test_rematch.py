@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 from collections.abc import Callable
@@ -12,7 +13,16 @@ from typing import Any
 import pytest
 
 from fsbuilder import Spec, Symlink, build_dir
-from rematch.images import DEBIAN, IMAGES, comparable, frozen_intel, frozen_osv, http_for
+from rematch.images import (
+    CLOUD,
+    DEBIAN,
+    IMAGES,
+    OPENVEX,
+    comparable,
+    frozen_intel,
+    frozen_osv,
+    http_for,
+)
 from startup_sbom import __version__
 from startup_sbom.context import ScanContext, ScanOptions
 from startup_sbom.errors import ScanCancelledError, TargetError
@@ -117,6 +127,71 @@ def test_rematch_does_not_modify_its_input(
     before = report.model_dump(mode="json")
     _rematch(report, options, make_http, cancel=None)
     assert report.model_dump(mode="json") == before
+
+
+# --------------------------------------------------------------------------- identity and VEX
+@pytest.fixture
+def vex_file(tmp_path: Path) -> Path:
+    path = tmp_path / "ops.openvex.json"
+    path.write_text(json.dumps(OPENVEX))
+    return path
+
+
+@pytest.mark.parametrize("kind", ["dir", "tar"])
+def test_identity_and_vex_rematch_equals_the_scan(
+    kind: str,
+    tmp_path: Path,
+    vex_file: Path,
+    make_target: MakeTarget,
+    make_http: MakeHttp,
+    options: ScanOptions,
+) -> None:
+    options.vex_files = (vex_file,)
+    report = _scan(make_target(CLOUD, kind), options, make_http)
+    # guard: identity, the cloud-credential step and a VEX verdict are all in play
+    assert report.identity is not None
+    assert report.identity.instance_id == "i-0123456789abcdef0"
+    cloud = [c for c in report.attack_chains if c.goal == "cloud_credentials"]
+    assert cloud
+    assert cloud[0].steps[-1].rule == "R13"
+    assert all(c.terminal_privilege is not None for c in report.attack_chains)
+    silenced = [v for v in report.vulnerabilities if v.status_before_vex is not None]
+    assert silenced
+    assert silenced[0].vex[0].applied
+    assert report.metadata.coverage.vex_sources
+    path = tmp_path / "report.json"
+    path.write_text(render(report, "json"), "utf-8")
+    for stored in (report, load_report(path)):
+        assert comparable(_rematch(stored, options, make_http)) == comparable(report)
+
+
+def test_vex_is_applied_at_rematch_time(
+    vex_file: Path, make_target: MakeTarget, make_http: MakeHttp, options: ScanOptions
+) -> None:
+    plain = _scan(make_target(CLOUD, "dir"), options, make_http)
+    assert all(v.status_before_vex is None for v in plain.vulnerabilities)
+    with_vex = ScanOptions(**{**_fields(options), "vex_files": (vex_file,)})
+    fresh = _rematch(plain, with_vex, make_http)
+    assert any(v.status_before_vex is not None for v in fresh.vulnerabilities)
+    assert fresh.metadata.coverage.vex_sources
+    # and dropped again when the next rematch no longer passes it
+    back = _rematch(fresh, options, make_http)
+    assert comparable(back) == comparable(plain)
+
+
+def test_identity_is_inventory_and_survives_without_the_target(
+    tmp_path: Path, make_http: MakeHttp, options: ScanOptions
+) -> None:
+    root = build_dir(tmp_path / "ec2", CLOUD)
+    report = _scan(f"dir:{root}", options, make_http)
+    shutil.rmtree(root)
+    fresh = _rematch(report, options, make_http)
+    assert fresh.identity == report.identity
+    assert [c.id for c in fresh.attack_chains] == [c.id for c in report.attack_chains]
+
+
+def _fields(options: ScanOptions) -> dict[str, Any]:
+    return {f.name: getattr(options, f.name) for f in fields(options)}
 
 
 # --------------------------------------------------------------------------- new intel
@@ -397,6 +472,8 @@ def test_every_scan_option_is_classified() -> None:
         "epss",
         "kev",
         "derivative_fallback",
+        "vex_files",
+        "vendor_vex",
         "eol",
         "cache_dir",
         "http_timeout",

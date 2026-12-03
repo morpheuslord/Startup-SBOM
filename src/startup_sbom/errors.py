@@ -11,6 +11,10 @@ class TargetError(StartupSBOMError):
     """The scan target could not be opened, validated or acquired."""
 
 
+class InputError(TargetError):
+    """A user-supplied input document (e.g. the SBOM to enrich) is unreadable or invalid."""
+
+
 class RootFSError(StartupSBOMError):
     """An operation on the analysed root filesystem failed or was refused."""
 

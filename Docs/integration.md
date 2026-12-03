@@ -44,7 +44,7 @@ docker run --rm -v "$PWD:/in:ro" -v "$PWD/out:/out" --user "$(id -u):$(id -g)" \
   ghcr.io/morpheuslord/startup-sbom scan docker-archive:/in/image.tar -o /out
 ```
 
-The image runs as an unprivileged user (uid 65532). If the mounted rootfs contains root-only files (`/var/lib/rpm`, `/etc/sudoers.d`, …), add `--user 0` — the scanner still never executes, mounts or writes anything inside the target, and the target should stay mounted read-only. The image does not include bubblewrap, so [chroot mode](chroot-mode.md) is not available in it: `--mode chroot` warns and falls back to static analysis. The Docker socket is **not** needed for `dir:`/`tar:`/`docker-archive:`/`oci-*` targets; do not mount it unless you deliberately want `docker:NAME` acquisition. Persist the vulnerability cache across runs with `-v startup-sbom-cache:/cache`.
+The image runs as an unprivileged user (uid 65532). If the mounted rootfs contains root-only files (`/var/lib/rpm`, `/etc/sudoers.d`, …), add `--user 0` — the scanner still never executes, mounts or writes anything inside the target, and the target should stay mounted read-only. The image does not include bubblewrap, so [chroot mode](chroot-mode.md) is not available in it: `--mode chroot` warns and falls back to static analysis. The Docker socket is **not** needed for `dir:`/`tar:`/`docker-archive:`/`oci-*`/`registry:` targets; do not mount it unless you deliberately want `docker:NAME` acquisition. Persist the vulnerability cache across runs with `-v startup-sbom-cache:/cache`.
 
 ## GitHub Action
 

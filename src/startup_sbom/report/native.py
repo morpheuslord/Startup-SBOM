@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from startup_sbom.errors import OutputError, TargetError
 from startup_sbom.models import (
@@ -31,6 +32,9 @@ from startup_sbom.models import (
     Threat,
     Vulnerability,
 )
+
+if TYPE_CHECKING:
+    from startup_sbom.report.cyclonedx import BomOverlay
 
 SCHEMA_ID = "https://github.com/morpheuslord/Startup-SBOM/schema/report-2.0.json"
 MAX_REPORT_BYTES = 256 * 1024 * 1024
@@ -62,6 +66,7 @@ class RenderOptions:
     vex_not_affected_unreachable: bool = False  # opt-in: installed-only => not_affected
     trivy_compat: bool = True  # add aquasecurity:trivy:Src* component properties
     sarif_min_severity: Severity = Severity.UNKNOWN  # UNKNOWN keeps every result
+    overlay: BomOverlay | None = None  # enrich mode: merge the SBOM into a user-supplied one
 
     def __post_init__(self) -> None:
         if self.cdx_spec not in CDX_SPECS:
@@ -145,6 +150,8 @@ def canonical(report: Report) -> Report:
         isc.vendors = dict(sorted(isc.vendors.items()))
         isc.file_owners = dict(sorted(isc.file_owners.items()))
         isc.paths = dict(sorted(isc.paths.items()))
+        isc.stale_packages = {k: sorted(v) for k, v in sorted(isc.stale_packages.items())}
+        inv.evidence.sort(key=lambda e: e.id)
     return r
 
 
@@ -244,6 +251,20 @@ def scan_uuid(report: Report, purpose: str = "sbom") -> uuid.UUID:
 def short_hash(*parts: str, length: int = 16) -> str:
     """Stable hex digest of ``parts`` (used for surrogate ids)."""
     return hashlib.sha256("\x1f".join(parts).encode("utf-8", "replace")).hexdigest()[:length]
+
+
+def status_label(v: Vulnerability) -> str:
+    """Status for the human reports, naming the VEX statement that set or was refused."""
+    label = v.status.value
+    first = v.vex[0] if v.vex else None
+    if first is None:
+        return label
+    who = "operator VEX" if first.origin.value == "user" else f"vendor VEX: {first.author or '?'}"
+    if first.applied and v.status_before_vex is not None:
+        return f"{label} ({who})"
+    if not first.applied and first.note and "KEV" in first.note:
+        return f"{label} ({who} says {first.status.value}; refused, CVE is in KEV)"
+    return label
 
 
 def vuln_score(v: Vulnerability) -> float | None:

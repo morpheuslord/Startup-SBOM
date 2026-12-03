@@ -2,7 +2,8 @@
 
 ``parse_target("docker:nginx")`` validates a target without side effects;
 ``open_target(...)`` acquires it (directory, live host, tarball, docker-archive,
-OCI layout, or a live engine container/image) and returns an
+OCI layout, a live engine container/image, or an image pulled from a registry)
+and returns an
 :class:`AcquiredTarget` whose ``close()`` removes every temporary file.
 Container metadata travels out-of-band in :class:`ContainerInfo`; nothing is
 ever written into, extracted from, or executed out of the analysed tree.

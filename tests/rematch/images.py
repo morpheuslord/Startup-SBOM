@@ -251,8 +251,45 @@ NO_DATABASE: Spec = {
 #: Absolutely nothing.
 EMPTY: Spec = {}
 
+IID = "i-0123456789abcdef0"
+
+#: DEBIAN on an EC2 instance: identity hints for the cloud-credential chain step (R13).
+CLOUD: Spec = {
+    **DEBIAN,
+    "/var/lib/cloud/data/instance-id": f"{IID}\n",
+    "/var/lib/cloud/data/result.json": '{"v1": {"datasource": "DataSourceEc2Local"}}',
+    f"/var/lib/cloud/instances/{IID}/datasource": "DataSourceEc2Local: DataSourceEc2Local\n",
+    "/etc/image-id": 'image_name="debian-12-amd64-20241010"\nimage_version="12"\n',
+    "/usr/bin/amazon-ssm-agent": File(b"", mode=0o755),
+    "/root/.aws/credentials": "[default]\n",
+}
+
+#: Operator VEX for the Debian images: one statement silences, one confirms.
+OPENVEX: dict[str, Any] = {
+    "@context": "https://openvex.dev/ns/v0.2.0",
+    "@id": "https://example.test/vex/1",
+    "author": "Example Ops",
+    "timestamp": "2026-10-01T00:00:00Z",
+    "version": 1,
+    "statements": [
+        {
+            "vulnerability": {"name": "CVE-2024-6119"},
+            "products": [{"@id": f"pkg:deb/debian/openssl@{OPENSSL}"}],
+            "status": "not_affected",
+            "justification": "vulnerable_code_not_in_execute_path",
+        },
+        {
+            "vulnerability": {"name": "CVE-2023-5678"},
+            "products": [{"@id": f"pkg:deb/debian/openssl@{OPENSSL}"}],
+            "status": "affected",
+            "action_statement": "upgrade openssl",
+        },
+    ],
+}
+
 IMAGES: dict[str, Spec] = {
     "debian": DEBIAN,
+    "cloud": CLOUD,
     "alpine": ALPINE,
     "hostile": HOSTILE,
     "loopy": LOOPY,

@@ -82,12 +82,13 @@ class ActivityEvent:
 ActivityFn = Callable[[ActivityEvent], None]
 
 
-def _stage_count(options: ScanOptions, *, inventory: bool = True) -> int:
+def _stage_count(options: ScanOptions, *, inventory: bool = True, live_host: bool = False) -> int:
     """Stages a scan runs; with ``inventory=False`` only those a rematch runs."""
     assessment = 4 + sum((bool(options.vuln_sources), options.eol, options.prefetch_intel))
     if not inventory:
         return assessment
-    return assessment + 5 + sum((options.language_packages, options.mode != "static"))
+    optional = (options.language_packages, options.mode != "static", live_host)
+    return assessment + 5 + sum(optional)
 
 
 class _Stages:
@@ -222,7 +223,7 @@ def scan(
         stored.metadata.target.reference = spec.label
     with _client(http, options) as client:
         if stored is None:
-            with open_target(spec, platform=options.platform) as acquired:
+            with open_target(spec, platform=options.platform, offline=options.offline) as acquired:
                 if cache is not None and key is None:
                     key = cache.key(acquired.target.kind, acquired.image_digest, options)
                     stored = cache.load(key) if key else None
@@ -327,10 +328,13 @@ def _from_inventory(report: Report, stored: Inventory) -> Report:
                 init_systems=list(cov.init_systems),
                 analysis_mode=cov.analysis_mode,
                 runtime_probes=list(cov.runtime_probes),
+                live_processes=cov.live_processes,
             ),
         ),
         os=report.os.model_copy(deep=True, update={"eol": None}),
         container=report.container.model_copy(deep=True) if report.container else None,
+        identity=report.identity.model_copy(deep=True) if report.identity else None,
+        evidence=[e.model_copy(deep=True) for e in stored.evidence],
         packages=[p.model_copy(deep=True) for p in report.packages],
         services=[s.model_copy(deep=True) for s in report.services],
         binaries=[b.model_copy(deep=True) for b in report.binaries],
@@ -359,7 +363,14 @@ def _scan_acquired(
         ),
         container=acquired.container,
     )
-    stages = _Stages(ctx, progress, strict=strict, cancel=cancel, activity=activity)
+    stages = _Stages(
+        ctx,
+        progress,
+        strict=strict,
+        cancel=cancel,
+        activity=activity,
+        total=_stage_count(options, live_host=acquired.live_host),
+    )
     with stages.observed():
         supply, running = _inventory(report, ctx, stages, acquired.live_host)
         complete = not stages.failed
@@ -369,6 +380,7 @@ def _scan_acquired(
             tool_version=__version__,
             warnings=sorted(set(ctx.warnings + acquired.fs.warnings + list(acquired.warnings))),
             limitations=sorted(set(ctx.limitations)),
+            evidence=list(report.evidence),
             supply_chain=supply,
         )
         # From here on a scan and a rematch run the same code on the same state.
@@ -385,6 +397,7 @@ def _inventory(
     from startup_sbom import binaries, distro, initsys, langpkgs, pkgdb
     from startup_sbom import digest as dg
     from startup_sbom import supplychain as sc
+    from startup_sbom.identity import IdentityReader
 
     opts = ctx.options
     coverage: Coverage = report.metadata.coverage
@@ -398,6 +411,7 @@ def _inventory(
     with stages.stage("Identifying operating system"):
         ctx.os = distro.identify(ctx.fs)
         report.os = ctx.os
+        report.identity = IdentityReader(ctx.fs, report.metadata.target, report.container).read()
         stages.digest(dg.os_digest, ctx.os)
 
     with stages.stage("Reading package databases"):
@@ -470,6 +484,10 @@ def _inventory(
     with stages.stage("Analysing supply chain"):
         supply, running = sc.survey(report, records, ctx, owners, unmanaged_executables=unmanaged)
         stages.digest(dg.supply_chain_digest, SupplyChain(findings=supply.findings))
+
+    if live_host:
+        with stages.stage("Observing code loaded on the live host"):
+            _runtime_evidence(report, ctx, owners, supply, stages)
     return supply, running
 
 
@@ -484,6 +502,7 @@ def _assess(
     from startup_sbom import digest as dg
     from startup_sbom import distro, threat, vulns
     from startup_sbom import supplychain as sc
+    from startup_sbom.runtime import RuntimeEvidence
 
     opts = ctx.options
     coverage: Coverage = report.metadata.coverage
@@ -502,6 +521,7 @@ def _assess(
             coverage.vulnerability_sources = sorted(
                 {s for v in report.vulnerabilities for s in v.sources} | ctx.vuln_sources_used
             )
+            coverage.vex_sources = sorted(set(ctx.vex_sources))
             stages.digest(
                 dg.vulns_digest, [v for v in report.vulnerabilities if v.status in _ACTIVE]
             )
@@ -515,6 +535,7 @@ def _assess(
 
     with stages.stage("Tracing supply-chain blast radius"):
         report.supply_chain = sc.assess(report, supply, ctx, running)
+        RuntimeEvidence.rate(report, supply)
         stages.digest(dg.supply_chain_digest, report.supply_chain)
 
     with stages.stage("Reversing vulnerabilities into threats"):
@@ -583,6 +604,52 @@ def _chroot_probes(
         + "; ".join(f"{o.name}: {o.summary}" for o in outcomes),
         probes=coverage.runtime_probes,
         sandboxed_runs=box.runs,
+    )
+
+
+def _runtime_evidence(
+    report: Report,
+    ctx: ScanContext,
+    owners: FileOwnerIndex,
+    supply: SupplyChainInventory,
+    stages: _Stages,
+) -> None:
+    """host: mode: which packages' code is in memory, and what still runs replaced code."""
+    from startup_sbom.log import ops
+    from startup_sbom.runtime import RuntimeEvidence
+    from startup_sbom.sources.host import MAX_PROCESSES, ProcReader
+
+    snap = ProcReader().snapshot()
+    ops.info(
+        "proc: %s process(es) read, %s unreadable, %s in other mount namespaces",
+        f"{len(snap.processes):,}",
+        f"{snap.unreadable:,}",
+        f"{snap.other_namespace:,}",
+    )
+    summary = RuntimeEvidence(report, ctx.fs, owners).apply(snap, inventory=supply)
+    report.metadata.coverage.live_processes = summary.processes
+    if snap.unreadable:
+        ctx.limit(
+            f"runtime evidence: the memory maps of {snap.unreadable:,} process(es) could not be "
+            "read (run as root to see every process); stale-library findings may be missing"
+        )
+    if snap.other_namespace:
+        ctx.limit(
+            f"runtime evidence: {snap.other_namespace:,} process(es) run in other mount "
+            "namespaces (containers) and were not compared; scan their images to cover them"
+        )
+    if snap.truncated:
+        ctx.limit(
+            f"runtime evidence: only the first {MAX_PROCESSES:,} processes were read; "
+            "stale-library findings may be missing"
+        )
+    stages.emit(
+        "digest",
+        f"{summary.processes:,} live process(es) read; code of {summary.loaded_packages:,} "
+        f"package(s) in memory; {summary.stale:,} service(s) still run replaced code",
+        processes=summary.processes,
+        loaded_packages=summary.loaded_packages,
+        stale=summary.stale,
     )
 
 

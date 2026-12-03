@@ -1,0 +1,20 @@
+{{- if and .Values.output.pvc.enabled (not .Values.output.pvc.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "startup-sbom.outputClaim" . }}
+  labels:
+    {{- include "startup-sbom.labels" . | nindent 4 }}
+  annotations:
+    # Keep past reports when the release is uninstalled.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml .Values.output.pvc.accessModes | nindent 4 }}
+  {{- with .Values.output.pvc.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.output.pvc.size }}
+{{- end }}

@@ -10,10 +10,12 @@ through a ``threat-model`` external reference.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import uuid
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
+from typing import Protocol
 from urllib.parse import quote
 
 from cyclonedx.contrib.license.factories import LicenseFactory
@@ -37,6 +39,7 @@ from cyclonedx.model.impact_analysis import (
     ImpactAnalysisState,
 )
 from cyclonedx.model.license import License, LicenseAcknowledgement
+from cyclonedx.model.lifecycle import LifecyclePhase, PredefinedLifecycle
 from cyclonedx.model.service import Service as CdxService
 from cyclonedx.model.tool import ToolRepository
 from cyclonedx.model.vulnerability import (
@@ -125,6 +128,29 @@ _DEP_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9+._@/-]*)")
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _licenses = LicenseFactory()
+
+#: BSI TR-03183 property namespace (github.com/BSI-Bund/tr-03183-cyclonedx-property-taxonomy).
+BSI = "bsi:component"
+
+
+class BomOverlay(Protocol):
+    """Rewrites the finished SBOM, e.g. to merge it into a user-supplied one (enrich mode).
+
+    ``ref_for`` maps a bom-ref of the plain SBOM to its bom-ref in the rewritten one,
+    so documents that point into the SBOM (CycloneDX VEX) stay consistent.
+    """
+
+    def serial(self, report: Report) -> uuid.UUID:
+        """Serial number of the rewritten SBOM."""
+        ...
+
+    def ref_for(self, report: Report, ref: str) -> str:
+        """bom-ref that ``ref`` of the plain SBOM has in the rewritten one."""
+        ...
+
+    def apply(self, bom: Bom, report: Report) -> Bom:
+        """Return the rewritten SBOM."""
+        ...
 
 
 def prop(name: str, value: object) -> Property:
@@ -246,12 +272,54 @@ def _trivy_props(pkg: Package) -> list[Property]:
     return out
 
 
+def executable_packages(report: Report) -> set[str]:
+    """Package ids that ship code Startup-SBOM read as an executable or loaded library."""
+    out: set[str] = set()
+    for b in report.binaries:
+        if b.package and b.kind in ("elf", "script"):
+            out.add(b.package)
+        out.update(lib.package for lib in b.libraries if lib.package and lib.path)
+    return out
+
+
+def bsi_props(pkg: Package, executable: bool) -> list[Property]:
+    """BSI TR-03183 component properties, only where the scan proves them.
+
+    ``executable`` is claimed when code of the package was read as an executable or a
+    loaded library; the negative is never claimed because the scan does not read every
+    file.  A Go main module or Rust root crate *is* the binary it was read from, so
+    its file name is known and it is not an archive.  Nothing else is derivable from
+    an installed system (the deployable .deb/.rpm is not there), so nothing else is set.
+    """
+    out = [Property(name=f"{BSI}:executable", value="executable")] if executable else []
+    single_file = pkg.properties.get("main_module") == "true" or (
+        pkg.properties.get("root_crate") == "true"
+    )
+    if single_file and pkg.location and pkg.location.startswith("/"):
+        name = clean(posixpath.basename(pkg.location))
+        if name:
+            if not executable:
+                out.append(Property(name=f"{BSI}:executable", value="executable"))
+            out.append(Property(name=f"{BSI}:archive", value="no archive"))
+            out.append(Property(name=f"{BSI}:filename", value=name))
+    return out
+
+
+def lifecycle_phase(report: Report) -> LifecyclePhase:
+    """``operations`` for a running system (``host:``, live containers), else ``post-build``."""
+    if report.metadata.target.kind in ("host", "container"):
+        return LifecyclePhase.OPERATIONS
+    return LifecyclePhase.POST_BUILD
+
+
 def package_component(
     report: Report,
     pkg: Package,
     ref: str,
     reach: Reachability,
     options: RenderOptions,
+    *,
+    executable: bool = False,
 ) -> Component:
     """CycloneDX component of one installed package."""
     props = [prop("package:type", pkg.type.value), prop("reachability", reach.value)]
@@ -276,6 +344,7 @@ def package_component(
         props.append(prop("package:id", pkg.id))
     if options.trivy_compat:
         props += _trivy_props(pkg)
+    props += bsi_props(pkg, executable)
     ext = []
     if url := safe_url(pkg.homepage):
         ext.append(ExternalReference(type=ExternalReferenceType.WEBSITE, url=url))
@@ -732,6 +801,7 @@ def build_bom(report: Report, options: RenderOptions) -> Bom:
             tools=ToolRepository(components=[tool]),
             component=root,
             properties=meta_props,
+            lifecycles=[PredefinedLifecycle(lifecycle_phase(report))],
         ),
     )
     graph = DependencyGraph()
@@ -744,9 +814,17 @@ def build_bom(report: Report, options: RenderOptions) -> Bom:
     refs = package_refs(report)
     reach = package_reachability(report)
     by_id = {pkg.id: pkg for pkg, _ in reversed(instances)}  # first instance wins
+    executable = executable_packages(report)
     comps: dict[str, Component] = {}
     for pkg, ref in instances:
-        c = package_component(report, pkg, ref, reach.get(pkg.id, Reachability.INSTALLED), options)
+        c = package_component(
+            report,
+            pkg,
+            ref,
+            reach.get(pkg.id, Reachability.INSTALLED),
+            options,
+            executable=pkg.id in executable,
+        )
         comps[ref] = c
         bom.components.add(c)
     if comps:
@@ -799,7 +877,7 @@ def build_bom(report: Report, options: RenderOptions) -> Bom:
             comment="CycloneDX VEX with reachability-based analysis",
         )
     )
-    return bom
+    return options.overlay.apply(bom, report) if options.overlay is not None else bom
 
 
 def serialize(bom: Bom, spec: str) -> str:
@@ -813,6 +891,8 @@ def render_cyclonedx(report: Report, options: RenderOptions) -> str:
     return serialize(build_bom(report, options), options.cdx_spec)
 
 
-def sbom_serial(report: Report) -> uuid.UUID:
+def sbom_serial(report: Report, options: RenderOptions | None = None) -> uuid.UUID:
     """Serial number of the SBOM (deterministic from the scan id)."""
+    if options is not None and options.overlay is not None:
+        return options.overlay.serial(report)
     return scan_uuid(report)

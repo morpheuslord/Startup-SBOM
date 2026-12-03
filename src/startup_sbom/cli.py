@@ -20,6 +20,7 @@ from startup_sbom.log import configure_logging
 from startup_sbom.models import Report, Severity, SSVCDecision, VulnStatus
 
 if TYPE_CHECKING:
+    from startup_sbom.enrich import Enrichment
     from startup_sbom.report import RenderOptions
 
 log = logging.getLogger("startup_sbom")
@@ -43,7 +44,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV).")
+db_app = typer.Typer(help="Manage cached vulnerability intelligence (KEV, EPSS, OSV, vendor VEX).")
 app.add_typer(db_app, name="db")
 
 
@@ -54,11 +55,13 @@ class Format(StrEnum):
     sarif = "sarif"
     openvex = "openvex"
     cdx_vex = "cdx-vex"
+    csaf_vex = "csaf-vex"
     markdown = "markdown"
     html = "html"
     dot = "dot"
     mermaid = "mermaid"
     pdf = "pdf"
+    fixes = "fixes"
 
 
 class FailOn(StrEnum):
@@ -90,12 +93,14 @@ def _cache_dir() -> Path | None:
 
 @app.command()
 def scan(
+    ctx: typer.Context,
     target: Annotated[
         str,
         typer.Argument(
             help=(
                 "What to analyse: dir:PATH, host:, tar:FILE, docker-archive:FILE, "
-                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME. "
+                "oci-dir:DIR, oci-archive:FILE, docker:NAME, podman:NAME, nerdctl:NAME, "
+                "registry:REF (pull over HTTPS without an engine). "
                 "A bare existing path is auto-detected."
             ),
         ),
@@ -130,6 +135,22 @@ def scan(
             help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
         ),
     ] = False,
+    vex_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--vex",
+            help="OpenVEX, CycloneDX VEX or CSAF 2.0 VEX to apply (repeatable; overrides vendor).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    vendor_vex: Annotated[
+        bool | None,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Apply Red Hat / SUSE CSAF VEX (default: when the distribution matches).",
+        ),
+    ] = None,
     no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
     no_language_packages: Annotated[
         bool, typer.Option("--no-language-packages", help="Skip Python/npm/Go/Java/Rust.")
@@ -267,6 +288,18 @@ def scan(
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
+    sbom: Annotated[
+        Path | None,
+        typer.Option(
+            "--sbom",
+            help=(
+                "Enrich this CycloneDX 1.4-1.7 / SPDX 2.3 / SPDX 3.0.1 JSON SBOM: -f cyclonedx "
+                "keeps every component of it and adds the scan's findings (default -f cyclonedx)."
+            ),
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No console summary.")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="More detail.")] = False,
     debug: Annotated[bool, typer.Option("--debug", help="Debug logging and tracebacks.")] = False,
@@ -276,7 +309,9 @@ def scan(
     from startup_sbom.report import RenderOptions
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
-    chosen = _chosen_formats(formats, output)
+    enrichment = _load_enrichment(ctx, sbom)
+    chosen = _chosen_formats(formats, output, enrichment)
+    _check_vex(vex_files)
     options = ScanOptions(
         offline=offline,
         vuln_sources=_vuln_sources(sources),
@@ -284,6 +319,8 @@ def scan(
         epss=not no_epss,
         kev=not no_kev,
         derivative_fallback=not no_derivative_fallback,
+        vex_files=tuple(vex_files or ()),
+        vendor_vex=vendor_vex,
         eol=not no_eol,
         cache_dir=_cache_dir(),
         language_packages=not no_language_packages,
@@ -336,8 +373,14 @@ def scan(
             max_cost=ai_max_cost,
         )
 
+    if enrichment is not None:
+        summary = enrichment.attach(report)
+        if not quiet:
+            err.print(f"enrich: {summary.text()}", markup=False, highlight=False)
     render_opts = RenderOptions(
-        cdx_spec=cdx_spec.value, vex_not_affected_unreachable=vex_unreachable_not_affected
+        cdx_spec=cdx_spec.value,
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        overlay=enrichment,
     )
     _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose, notes=analyst_notes)
     if policy_violated(report, fail_on):
@@ -346,6 +389,7 @@ def scan(
 
 @app.command()
 def rematch(
+    ctx: typer.Context,
     report_json: Annotated[
         Path, typer.Argument(metavar="REPORT", help="Native report.json written by a scan.")
     ],
@@ -376,6 +420,22 @@ def rematch(
             help="Do not match rolling Debian derivatives (Kali...) against Debian testing.",
         ),
     ] = False,
+    vex_files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--vex",
+            help="OpenVEX, CycloneDX VEX or CSAF 2.0 VEX to apply (repeatable; overrides vendor).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    vendor_vex: Annotated[
+        bool | None,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Apply Red Hat / SUSE CSAF VEX (default: when the distribution matches).",
+        ),
+    ] = None,
     no_eol: Annotated[bool, typer.Option("--no-eol", help="Skip end-of-life lookup.")] = False,
     prefetch_intel: Annotated[
         bool,
@@ -401,6 +461,15 @@ def rematch(
             help="Let confidentiality-only (I:N/A:N) flaws count as code execution.",
         ),
     ] = False,
+    sbom: Annotated[
+        Path | None,
+        typer.Option(
+            "--sbom",
+            help="Enrich this SBOM from another tool, as in `scan --sbom` (default -f cyclonedx).",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
@@ -418,7 +487,9 @@ def rematch(
     from startup_sbom.report.native import load_report
 
     configure_logging(verbose=verbose, debug=debug, quiet=quiet)
-    chosen = _chosen_formats(formats, output)
+    enrichment = _load_enrichment(ctx, sbom)
+    chosen = _chosen_formats(formats, output, enrichment)
+    _check_vex(vex_files)
     options = ScanOptions(
         offline=offline,
         vuln_sources=_vuln_sources(sources),
@@ -426,6 +497,8 @@ def rematch(
         epss=not no_epss,
         kev=not no_kev,
         derivative_fallback=not no_derivative_fallback,
+        vex_files=tuple(vex_files or ()),
+        vendor_vex=vendor_vex,
         eol=not no_eol,
         cache_dir=_cache_dir(),
         vex_not_affected_unreachable=vex_unreachable_not_affected,
@@ -433,25 +506,46 @@ def rematch(
         cvss_impact_gate=not no_cvss_impact_gate,
     )
     report = run_rematch(load_report(report_json), options, strict=debug)
+    if enrichment is not None:
+        summary = enrichment.attach(report)
+        if not quiet:
+            Console(stderr=True).print(f"enrich: {summary.text()}", markup=False, highlight=False)
     render_opts = RenderOptions(
-        cdx_spec=cdx_spec.value, vex_not_affected_unreachable=vex_unreachable_not_affected
+        cdx_spec=cdx_spec.value,
+        vex_not_affected_unreachable=vex_unreachable_not_affected,
+        overlay=enrichment,
     )
     _emit(report, chosen, output, render_opts, quiet=quiet, verbose=verbose)
     if policy_violated(report, fail_on):
         raise typer.Exit(EXIT_POLICY)
 
 
-def _chosen_formats(formats: list[Format] | None, output: str | None) -> list[Format]:
-    """The requested formats, de-duplicated and checked against ``--output``."""
-    chosen = list(dict.fromkeys(formats or []))
+def _chosen_formats(
+    formats: list[Format] | None, output: str | None, enrichment: Enrichment | None = None
+) -> list[Format]:
+    """The requested formats (CycloneDX by default with ``--sbom``), checked against ``-o``."""
+    chosen = list(dict.fromkeys(formats or ([Format.cyclonedx] if enrichment else [])))
     if output == "-" and len(chosen) != 1:
         raise typer.BadParameter("'-o -' requires exactly one --format", param_hint="--output")
+    if output == "-" and chosen[0] is Format.fixes:
+        raise typer.BadParameter("'-f fixes' writes a directory; use -o DIR", param_hint="--output")
     missing = [f.value for f in chosen if f.value not in _available_formats()]
     if missing:
         raise typer.BadParameter(
             f"format(s) not available in this installation: {', '.join(missing)}"
         )
     return chosen
+
+
+def _check_vex(vex_files: list[Path] | None) -> None:
+    """Refuse unreadable ``--vex`` documents before any work starts."""
+    from startup_sbom.vulns.vex import VexDocument
+
+    for path in vex_files or []:
+        try:
+            VexDocument.load(path)
+        except StartupSBOMError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--vex") from exc
 
 
 def _vuln_sources(sources: str) -> tuple[str, ...]:
@@ -497,6 +591,32 @@ def _emit(
             err = Console(stderr=True)
             for path in written:
                 err.print(f"wrote {path}", markup=False, highlight=False)
+
+
+def _load_enrichment(ctx: typer.Context, sbom: Path | None) -> Enrichment | None:
+    """The input SBOM of ``--sbom`` (required by ``enrich``), read before the scan starts."""
+    if sbom is None:
+        if ctx.info_name == "enrich":
+            raise typer.BadParameter("enrich needs the SBOM to enrich", param_hint="--sbom")
+        return None
+    from startup_sbom.enrich import Enrichment
+    from startup_sbom.errors import InputError
+
+    try:
+        return Enrichment.load(sbom)
+    except InputError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--sbom") from exc
+
+
+app.command(
+    "enrich",
+    help=(
+        "Enrich an SBOM from another tool (Syft, Trivy...): scan TARGET and write a "
+        "CycloneDX SBOM that keeps every input component and adds reachability, "
+        "triggers, exposure, SSVC, attack chains, services and vulnerabilities. "
+        "Takes every `scan` option; --sbom is required."
+    ),
+)(scan)
 
 
 def _scan_with_dashboard(
@@ -635,14 +755,22 @@ def policy_violated(report: Report, fail_on: FailOn | str) -> bool:
 
 
 @db_app.command("update")
-def db_update() -> None:
-    """Download/refresh KEV and EPSS feeds into the local cache."""
+def db_update(
+    vendor_vex: Annotated[
+        bool,
+        typer.Option(
+            "--vendor-vex/--no-vendor-vex",
+            help="Also refresh the Red Hat / SUSE VEX indexes and cached VEX documents.",
+        ),
+    ] = True,
+) -> None:
+    """Download/refresh KEV, EPSS and vendor VEX feeds into the local cache."""
     from startup_sbom.net import HttpClient
     from startup_sbom.vulns import update_feeds
 
     configure_logging()
     with HttpClient(cache_dir=_cache_dir()) as http:
-        for name, state in sorted(update_feeds(http).items()):
+        for name, state in sorted(update_feeds(http, vendor_vex=vendor_vex).items()):
             typer.echo(f"{name}: {state}")
 
 

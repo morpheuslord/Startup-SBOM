@@ -12,6 +12,11 @@ report a vulnerability, and the security model the tool guarantees.
 | 2.x (`startup-sbom` on PyPI, `ghcr.io/morpheuslord/startup-sbom`) | Yes. Fixes ship in the latest 2.x release |
 | 1.x / `release-1` (`main.py`, `sbom_manager/`) | **No.** Known critical issues (host filesystem modification, arbitrary directory deletion, execution of target binaries as root). Do not run it; upgrade to 2.x |
 
+Within 2.x, the previous minor release keeps getting security fixes for 90 days after
+the next minor ships. The [support and stability policy](Docs/support.md) has the details:
+what counts as a breaking change, how deprecations work and how the report schema is
+versioned.
+
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for security problems.
@@ -45,8 +50,11 @@ The scanned target (directory, archive, image or container) is **untrusted input
    comes only from a file you supply with `--boot-timing` (or the live host in `host:`
    mode). Execution in the opt-in chroot mode is covered by item 10.
 2. **Never writes to the target.** Reports are written atomically, only into the output
-   directory you choose with `-o/--output`. Besides that the tool writes only below its
-   cache directory (`STARTUP_SBOM_CACHE_DIR`, by default the per-user cache such as
+   directory you choose with `-o/--output`. Fix artifacts (`-f fixes`: systemd drop-ins,
+   an Ansible playbook, Dockerfile lines) are files in that directory too; the tool never
+   applies them and runs no `systemctl`, `ansible` or `docker` command to do so. Besides
+   the output directory the tool writes only below its cache directory
+   (`STARTUP_SBOM_CACHE_DIR`, by default the per-user cache such as
    `~/.cache/startup-sbom`): `http/` (cached feed and advisory responses), `intel/`
    (prefetched intelligence) and, only with `scan --result-cache`, `results/` (native
    reports of earlier scans of archives and images, owner-only files in owner-only
@@ -56,24 +64,54 @@ The scanned target (directory, archive, image or container) is **untrusted input
    symlink chains have a hop budget, files are opened with `O_NOFOLLOW | O_NONBLOCK`,
    only regular files are read (FIFOs, devices and sockets are refused), and reads are
    size-capped. A symlink in the target cannot make the tool read a host file.
-4. **No archive extraction.** `tar:`, `docker-archive:` and `oci-archive:` inputs are read
-   in place through a read-only virtual filesystem with size and entry caps. Layer
-   whiteouts are applied in memory.
+4. **No archive extraction.** `tar:`, `docker-archive:`, `oci-archive:` and `registry:`
+   inputs are read in place through a read-only virtual filesystem with size and entry
+   caps. Layer whiteouts are applied in memory. `registry:` layers are streamed into a
+   private, size-capped temporary directory, every manifest, config and layer is checked
+   against its digest and descriptor size, and the directory is deleted when the scan ends.
 5. **Restricted subprocesses.** The only external programs ever started are container
    engines (`docker`, `podman`, `nerdctl`) for the `docker:` / `podman:` / `nerdctl:`
    schemes, the host's own `systemd-analyze blame` for boot timing in `host:` mode, and
-   bubblewrap (`bwrap`) in chroot mode (item 10). They are run with absolute paths from
-   `PATH` lookup, argv lists (never a shell) and timeouts; container engines additionally
-   get validated image references, `--` before user input and checked exit codes, and
-   exports stream to a size-capped temporary file.
+   bubblewrap (`bwrap`) in chroot mode (item 10), and, for `registry:` targets, Docker
+   credential helpers (`docker-credential-<name> get`): the ones your Docker config names
+   in `credHelpers` / `credsStore`, or `docker-credential-ecr-login`, `-gcloud` and
+   `-acr-env` for Amazon ECR, Google and Azure registries when the config names none and
+   the helper is installed. They are run with absolute paths from `PATH` lookup, argv
+   lists (never a shell) and timeouts; container engines additionally get validated image
+   references, `--` before user input and checked exit codes, and exports stream to a
+   size-capped temporary file. Credential helpers get a validated name
+   (`[A-Za-z0-9][A-Za-z0-9._-]*`), only the registry address on stdin, a 30 s timeout and
+   a 64 KiB output cap; their stderr is never shown and a failure means an anonymous pull.
 6. **Network allow-list.** HTTP is HTTPS-only with TLS verification always on, explicit
    timeouts and bounded retries, and only to these hosts:
    `api.osv.dev`, `osv-vulnerabilities.storage.googleapis.com`, `api.first.org`,
    `epss.empiricalsecurity.com`, `www.cisa.gov`, `security.archlinux.org`,
-   `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`.
+   `services.nvd.nist.gov` (only with `--sources nvd`), `endoflife.date`, and, for
+   vendor VEX (`--vendor-vex`, on by default for RHEL, Rocky Linux, AlmaLinux, SLES and
+   openSUSE; off with `--no-vendor-vex`), only below these path prefixes:
+   `security.access.redhat.com/data/csaf/v2/vex/` and
+   `ftp.suse.com/pub/projects/security/csaf-vex/`. VEX requests are plain GETs of the
+   public index (`changes.csv`) and of one public document per matched CVE; nothing about
+   the scanned system is sent beyond which CVE documents are fetched. Operator VEX files
+   given with `--vex` are read from the local disk (size-capped, parsed as untrusted
+   JSON) and the report names them by file name and SHA-256, never by host path.
    Only package names/versions and vulnerability identifiers are sent, never file contents.
    The opt-in AI features talk to the LLM provider you configure instead (item 11).
-7. **Offline mode.** With `--offline` no socket is opened at all; data comes only from
+   A `registry:<ref>` target additionally allows, for that pull only and on a separate
+   HTTP client that is closed before analysis starts: HTTPS to the registry host and port
+   named in the target, below `/v2/` only; the exact token endpoint path that registry
+   advertises in its `WWW-Authenticate` challenge (HTTPS, port 443 or the registry's
+   port); and redirects of digest-addressed downloads (blobs and manifests by digest) to
+   the storage host the registry chooses (HTTPS, port 443 or the registry's port, never a
+   link-local, unspecified or multicast IP literal, at most 5 hops), whose content is
+   then verified against the digest. Requests are GET only, apart from the OAuth2 refresh
+   token POST to the token endpoint, and the token scope is always `pull`. Registry
+   credentials go to the registry, and to its token endpoint only when that host is the
+   registry host or under the registry's parent domain (`auth.docker.io` for
+   `registry-1.docker.io`); they are dropped on any redirect to another host and never
+   logged. Plain-HTTP registries are not supported.
+7. **Offline mode.** With `--offline` no socket is opened at all (a `registry:` target is
+   refused); data comes only from
    the local cache (populate it with `startup-sbom db update`, inspect it with
    `startup-sbom db status`). Missing data is reported as a coverage limitation, never as
    "no vulnerabilities".
@@ -118,6 +156,21 @@ The scanned target (directory, archive, image or container) is **untrusted input
     container environment values or the report itself. The analyst has no tools, its
     output is display-only and never written into the report, and `--ai-budget` (default
     USD 0.10) caps its spend.
+12. **Live process reads in `host:` mode only.** When the target is `host:`, and for no
+    other target, the tool reads the running host's `/proc`: for each process its
+    `maps` (which files it has mapped as executable code), `cgroup` (its systemd unit),
+    `comm` (its name) and the `ns/mnt` and `/proc/self` links. It never writes there,
+    sends no signal and attaches to nothing (no ptrace). It sees only what your
+    privileges allow: other users' processes are skipped without root, and the count
+    is recorded as a coverage limitation. Processes in other mount namespaces
+    (containers) are counted but not compared. Process names and paths from `/proc`
+    are untrusted text: they are sanitised, and they can only add `loaded_in_memory`
+    evidence and `stale_library` findings, never mark a vulnerability `not_affected`.
+13. **Enrich input.** The SBOM given to `enrich --sbom` (or `scan --sbom`) is a host
+    file you name and is treated as untrusted: only a regular file of at most 256 MiB is
+    read, it is parsed as JSON only (no XML), nothing it references (URLs, BOM-Links,
+    external references) is fetched, and malformed purls, serial numbers and hashes are
+    dropped before parsing. It adds no network host, subprocess or write location.
 
 ### What it does not protect against
 
@@ -137,11 +190,16 @@ The scanned target (directory, archive, image or container) is **untrusted input
   re-uses instead of reading the image. Stored reports are validated against the schema
   and size-capped before use, but keep the cache directory private to the scanning user.
 
-- **`host:` mode** reads the running system you invoke it on, with your privileges.
-  That is by design; run it as an unprivileged user when possible.
+- **`host:` mode** reads the running system you invoke it on, with your privileges,
+  including the memory maps of every process you may see (item 12). That is by design;
+  run it as an unprivileged user when possible, and keep its reports private.
 - **Container engines.** `docker:NAME` / `podman:NAME` / `nerdctl:NAME` talk to the engine
   you have access to. Access to the Docker socket is root-equivalent on the host. Prefer
   scanning `docker save` / `docker export` archives (`docker-archive:` / `tar:`) in CI.
+- **What a registry tag points to.** `registry:` verifies every download against its
+  digest, but a tag is whatever the registry says it is today. Pin `@sha256:...` when the
+  exact image matters. Credential helpers are programs from your own `PATH` and Docker
+  config, run with your privileges.
 - **Resource exhaustion** beyond the built-in caps on extremely large inputs. Run scans of
   untrusted images with normal CI time and memory limits.
 - **Accuracy.** Missed or incorrect vulnerability matches are bugs, and you can report
