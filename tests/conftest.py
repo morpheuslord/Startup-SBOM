@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -13,6 +14,17 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fsbuilder import Spec, build_dir, build_tar
 from startup_sbom.context import ScanContext, ScanOptions
 from startup_sbom.rootfs import DirectoryRootFS, LayerBlob, LayeredTarRootFS, RootFS
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep CLI output under test plain text, as in a terminal-less local shell.
+
+    CI forces colour for readable logs (FORCE_COLOR, and Typer also treats
+    GITHUB_ACTIONS and PY_COLORS as "force a terminal" when it is imported). This
+    runs before any test module imports Typer.
+    """
+    for var in ("FORCE_COLOR", "GITHUB_ACTIONS", "PY_COLORS"):
+        os.environ.pop(var, None)
 
 
 @pytest.fixture

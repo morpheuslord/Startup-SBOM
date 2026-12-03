@@ -191,4 +191,53 @@ operations behind it, optionally narrated by an LLM ([Live Scanning](live-scanni
     Docker, the composite GitHub Action, pre-commit hooks, the library API and
     the published JSON Schema.
 
+-   **[Enrich an Existing SBOM](enrich.md)**
+
+    ---
+
+    Keep the SBOM your Syft or Trivy pipeline makes and add boot reachability,
+    triggers, exposure, SSVC and attack chains to it.
+
+-   **[Policy and Exceptions](policy.md) · [Diff Mode](diff.md)**
+
+    ---
+
+    Policy-as-code gates, risk acceptance with expiry, and "what did this change
+    add" between two scans, as a sticky PR comment.
+
+-   **[Rematch and Result Cache](rematch.md)**
+
+    ---
+
+    Re-check stored reports against today's vulnerability data without
+    re-reading the target.
+
+-   **[Registry Targets](registry-targets.md) · [Kubernetes](kubernetes.md)**
+
+    ---
+
+    Scan images straight from a registry, and on a schedule in a cluster with
+    the Helm chart.
+
+-   **[Compliance Profiles](compliance.md)**
+
+    ---
+
+    SPDX 3, CSAF VEX and NTIA, CISA, BSI TR-03183 and CRA conformance checks
+    that never fill fields with invented data.
+
+-   **[Corporate Networks](corporate-networks.md)**
+
+    ---
+
+    Proxies, TLS-inspection CAs, the network allow-list and signed offline
+    bundles for air-gapped sites.
+
+-   **[Benchmark](benchmark.md)**
+
+    ---
+
+    Startup-SBOM against Trivy and Grype on 13 pinned images, refreshed
+    monthly, including where it finds less.
+
 </div>

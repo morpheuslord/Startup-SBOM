@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from startup_sbom.ai import AIBudgetError, AIConfigError, AIError, require
+from startup_sbom.ai.redact import RedactMode, Redactor
 from startup_sbom.textsafe import clean
 
 if TYPE_CHECKING:
@@ -106,8 +107,12 @@ class LiveAnalyst:
         max_cost_usd: float | None = DEFAULT_BUDGET_USD,
         stage_timeout: float = STAGE_TIMEOUT,
         model_override: Model | None = None,
+        redact: RedactMode | str | None = None,
     ) -> None:
         self.sink = sink
+        # stage text comes before the package list exists, so package masking cannot
+        # find names in it: with packages masked, only titles and numbers are sent
+        self._redactor = Redactor(redact) if redact else None
         self.stage_timeout = stage_timeout
         self._queue: queue.Queue[_Item | None] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -146,7 +151,16 @@ class LiveAnalyst:
         """Queue a finished stage for commentary (never blocks)."""
         if self._stopped.is_set():
             return
-        numbers = json.dumps(dict(data or {}), default=str, ensure_ascii=False)
+        values = dict(data or {})
+        if self._redactor is not None:
+            if self._redactor.masks_packages:
+                digest, ops = "(stage text withheld: --ai-redact)", ()
+                values = {k: v for k, v in values.items() if isinstance(v, int | float | bool)}
+            else:
+                digest = self._redactor.text(digest)
+                ops = [self._redactor.text(o) for o in ops]
+                values = self._redactor.data(values)
+        numbers = json.dumps(values, default=str, ensure_ascii=False)
         self._queue.put(
             _Item(
                 clean(stage, max_len=120),
@@ -291,7 +305,10 @@ class LiveAnalyst:
         except Exception as exc:  # noqa: BLE001 - provider/network errors end the analyst
             self._fail(item.stage, AIError(f"{type(exc).__name__}: {exc}"))
             return
-        final = clean("".join(text).strip(), max_len=2_000)
+        final = "".join(text).strip()
+        if self._redactor is not None:
+            final = self._redactor.restore(final)
+        final = clean(final, max_len=2_000)
         self.commentary.append((item.stage, final))
         took = time.monotonic() - started
         self._emit(item.stage, "done", final or f"(no comment, {took:.1f}s)")

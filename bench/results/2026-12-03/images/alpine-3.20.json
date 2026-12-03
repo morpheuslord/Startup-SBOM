@@ -1,0 +1,198 @@
+{
+  "name": "alpine-3.20",
+  "ref": "alpine:3.20",
+  "digest": "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc",
+  "image_id": "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc",
+  "pkgdb": "apk",
+  "truth_packages": 14,
+  "truth_error": null,
+  "tools": {
+    "startup-sbom": {
+      "tool": "startup-sbom",
+      "packages": {
+        "truth": 14,
+        "found": 14,
+        "exact": 14,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 14,
+      "language_packages": 0,
+      "language_vs_others": {
+        "truth": 0,
+        "found": 0,
+        "exact": 0,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": null,
+        "precision": null
+      },
+      "findings": {
+        "raw_matches": 2,
+        "unique_vulns": 1,
+        "by_severity": {
+          "high": 2
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 1.71,
+        "peak_rss_mb": 144.9,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": {
+        "runtime_s": 3.23,
+        "peak_rss_mb": 147.9,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "triage": {
+        "threats": 2,
+        "act": 0,
+        "attend": 0,
+        "actionable_vulns": 0,
+        "actionable_kev": 0,
+        "by_reachability": {
+          "installed": 1,
+          "linked_by_service": 1
+        }
+      },
+      "notes": [
+        "no cached APKINDEX found; apk package checksums could not be matched to a repository"
+      ],
+      "error": null
+    },
+    "trivy": {
+      "tool": "trivy",
+      "packages": {
+        "truth": 14,
+        "found": 14,
+        "exact": 14,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 14,
+      "language_packages": 0,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 2,
+        "unique_vulns": 1,
+        "by_severity": {
+          "high": 2
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 0.21,
+        "peak_rss_mb": 108.4,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    },
+    "grype": {
+      "tool": "grype",
+      "packages": {
+        "truth": 14,
+        "found": 14,
+        "exact": 14,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 14,
+      "language_packages": 0,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 6,
+        "unique_vulns": 3,
+        "by_severity": {
+          "high": 3,
+          "medium": 3
+        }
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 2.44,
+        "peak_rss_mb": 215.3,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    }
+  },
+  "overlap": {
+    "tools": [
+      "grype",
+      "startup-sbom",
+      "trivy"
+    ],
+    "unique": {
+      "grype": 3,
+      "startup-sbom": 1,
+      "trivy": 1
+    },
+    "only": {
+      "grype": 2,
+      "startup-sbom": 0,
+      "trivy": 0
+    },
+    "pairwise": {
+      "grype & startup-sbom": 1,
+      "grype & trivy": 1,
+      "startup-sbom & trivy": 1
+    },
+    "all_tools": 1,
+    "union": 3
+  },
+  "kev": {
+    "subject": "startup-sbom",
+    "reference": 0,
+    "found": 0,
+    "subject_kev": 0,
+    "missed": [],
+    "subject_only": [],
+    "recall": null
+  },
+  "vuln_ids": {
+    "grype": [
+      "CVE-2025-60876",
+      "CVE-2026-107891",
+      "CVE-2026-85091"
+    ],
+    "startup-sbom": [
+      "CVE-2026-107891"
+    ],
+    "trivy": [
+      "CVE-2026-107891"
+    ]
+  }
+}

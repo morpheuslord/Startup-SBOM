@@ -11,9 +11,15 @@
   package, the services it reaches through code-loading edges (the xz → liblzma →
   libsystemd → sshd class of chain), with one example path per service.
 
+The analysis runs in two halves.  :func:`survey` reads the target (repositories,
+signatures, file ownership) before vulnerability matching and returns a
+:class:`~startup_sbom.models.SupplyChainInventory` the report keeps;
+:func:`assess` runs after matching from that inventory alone, which is what lets
+``startup-sbom rematch`` redo it without the target.
+
 The distribution EOL lookup is network-backed and therefore separate:
 :func:`~startup_sbom.supplychain.eol.lookup_eol` should populate
-``report.os.eol`` before :func:`analyze` runs.
+``report.os.eol`` before :func:`assess` runs.
 """
 
 from __future__ import annotations
@@ -21,23 +27,30 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from startup_sbom.context import ScanContext
-from startup_sbom.models import Report, Severity, SupplyChain
+from startup_sbom.models import Report, Severity, SupplyChain, SupplyChainInventory
 from startup_sbom.pkgdb.base import PackageRecord
 from startup_sbom.pkgdb.ownership import FileOwnerIndex
 from startup_sbom.supplychain.blast import blast_radius
 from startup_sbom.supplychain.eol import lookup_eol
-from startup_sbom.supplychain.graph import VendorGraph, build_graph, compute_running
+from startup_sbom.supplychain.graph import (
+    RunningSet,
+    VendorGraph,
+    build_graph,
+    compute_running,
+)
 from startup_sbom.supplychain.integrity import IntegrityResult, verify_integrity
-from startup_sbom.supplychain.provenance import build_findings
+from startup_sbom.supplychain.provenance import report_findings, target_findings
 from startup_sbom.supplychain.repos import analyze_repositories
 from startup_sbom.supplychain.vendors import summarize_vendors, vendor_map
 
 __all__ = [
     "VendorGraph",
     "analyze",
+    "assess",
     "blast_radius",
     "build_graph",
     "lookup_eol",
+    "survey",
 ]
 
 
@@ -49,17 +62,37 @@ def analyze(
     *,
     unmanaged_executables: Iterable[str] = (),
 ) -> SupplyChain:
-    """Run the supply-chain analysis and return the :class:`SupplyChain` section.
+    """Run the whole supply-chain analysis (:func:`survey`, then :func:`assess`).
 
+    ``report.supply_chain`` itself is *not* assigned; the caller does that.
+    """
+    inventory, running = survey(
+        report, records, ctx, owners, unmanaged_executables=unmanaged_executables
+    )
+    return assess(report, inventory, ctx, running)
+
+
+def survey(
+    report: Report,
+    records: list[PackageRecord],
+    ctx: ScanContext,
+    owners: FileOwnerIndex,
+    *,
+    unmanaged_executables: Iterable[str] = (),
+) -> tuple[SupplyChainInventory, RunningSet]:
+    """Read everything the supply-chain analysis needs from the target.
+
+    Returns the :class:`SupplyChainInventory` that the report keeps for rematches,
+    and the running set built while reading it (pass both to :func:`assess`).
     Mutates ``report.packages`` in place: ``repository`` is filled when the
     package reader left it empty and ``provenance_flags`` gains the provenance
     flags found (``third_party_repo``, ``unsigned``, ``local_build``,
     ``not_in_repository``, ``repo_version_mismatch``, ``repo_checksum_mismatch``,
-    ``unknown_signing_key``, ``modified_file``, ``suspicious_version``).
-    ``report.supply_chain`` itself is *not* assigned; the caller does that.
-    Limitations and warnings are recorded on ``ctx``.
+    ``unknown_signing_key``, ``modified_file``).  Limitations and warnings are
+    recorded on ``ctx``.
     """
-    running = compute_running(report, owners, ctx.fs)
+    inventory = SupplyChainInventory()
+    running = compute_running(report, owners, ctx.fs, inventory=inventory)
     repos = analyze_repositories(ctx, report.packages, records)
     repos.apply(report.packages)
 
@@ -70,7 +103,7 @@ def analyze(
         )
 
     ownership_known = any(r.files for r in records) or not records
-    findings = build_findings(
+    inventory.findings = target_findings(
         report,
         repos,
         running,
@@ -84,8 +117,26 @@ def analyze(
             "package databases record no file lists; unowned running files were not "
             "classified as unmanaged"
         )
+    inventory.vendors = vendor_map(report.packages, repos.trust)
+    return inventory, running
 
-    vendors = vendor_map(report.packages, repos.trust)
+
+def assess(
+    report: Report,
+    inventory: SupplyChainInventory,
+    ctx: ScanContext,
+    running: RunningSet | None = None,
+) -> SupplyChain:
+    """The supply-chain section, from the inventory and the matching results.
+
+    Never reads the target: without ``running`` (a rematch) the running set is
+    rebuilt from what ``inventory`` recorded.  Adds ``suspicious_version`` to
+    known-compromised packages' ``provenance_flags``.
+    """
+    if running is None:
+        running = compute_running(report, inventory=inventory)
+    findings = report_findings(report, running, inventory.findings)
+    vendors = inventory.vendors
     flagged = {f.subject for f in findings if f.severity.rank >= Severity.MEDIUM.rank} & set(
         vendors
     )

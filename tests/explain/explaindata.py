@@ -78,3 +78,54 @@ def sshd_intel(*, exploitation: str = "active", maturity: str = "weaponized") ->
         poc_repos_count=88,
         fetched_at=EPOCH,
     )
+
+
+#: A network RCE (CVSS 9.8) and a local privilege escalation (PwnKit-like).
+RCE_VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+
+
+def hardening_chains(ctx: ScanContext) -> Report:
+    """nginx as www-data and app (holding CAP_SYS_ADMIN) as app, both remotely exploitable,
+    plus a vulnerable setuid pkexec: the cheapest plan hardens instead of upgrading."""
+    nginx = F.pkg("nginx", "1.22.1-9")
+    polkit = F.pkg("policykit-1", "122-3")
+    app = F.pkg("app", "1.0")
+    web = F.service(
+        "nginx.service",
+        executables=["/usr/sbin/nginx"],
+        packages=[nginx.id],
+        listens=[F.tcp(80)],
+        hardening=Hardening(user="www-data"),
+    )
+    appsvc = F.service(
+        "app.service",
+        executables=["/usr/bin/app"],
+        packages=[app.id],
+        listens=[F.tcp(8080)],
+        hardening=Hardening(user="app", ambient_capabilities=["CAP_SYS_ADMIN"]),
+    )
+    rce = [F.cvss(RCE_VECTOR, 9.8)]
+    report = F.make_report(
+        packages=[nginx, polkit, app],
+        services=[web, appsvc],
+        binaries=[
+            F.binary("/usr/sbin/nginx", package=nginx.id, used_by=[web.id]),
+            F.binary("/usr/bin/app", package=app.id, used_by=[appsvc.id]),
+            F.binary("/usr/bin/pkexec", package=polkit.id, setuid=True),
+        ],
+        vulnerabilities=[
+            F.vuln("CVE-2099-0001", nginx, fixed=["1.22.1-10"], cvss_scores=rce, cwes=["CWE-787"]),
+            F.vuln("CVE-2099-0003", app, fixed=["1.1"], cvss_scores=rce, cwes=["CWE-787"]),
+            F.vuln(
+                "CVE-2021-4034",
+                polkit,
+                fixed=["122-4"],
+                cvss_scores=[F.cvss(PWNKIT_VECTOR, 7.8)],
+                cwes=["CWE-787"],
+            ),
+        ],
+    )
+    report.threats = reverse_vulnerabilities(report, ctx)
+    report.attack_chains = build_attack_chains(report, report.threats, ctx)
+    report.summary.threats = len(report.threats)
+    return report

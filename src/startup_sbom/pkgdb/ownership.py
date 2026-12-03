@@ -13,6 +13,7 @@ import posixpath
 from collections import defaultdict
 from collections.abc import Iterable
 
+from startup_sbom.errors import RootFSError
 from startup_sbom.pkgdb.base import PackageRecord
 from startup_sbom.rootfs import RootFS, normalize
 
@@ -30,7 +31,7 @@ class FileOwnerIndex:
         if cached is None:
             try:
                 cached = self._fs.resolve(directory, strict=False)
-            except OSError:
+            except (RootFSError, OSError):  # symlink loops included
                 cached = normalize(directory)
             self._dir_cache[directory] = cached
         return cached
@@ -56,7 +57,7 @@ class FileOwnerIndex:
         found: list[str] = []
         try:
             resolved = self._fs.resolve(path)
-        except OSError:
+        except (RootFSError, OSError):
             resolved = None
         for candidate in (resolved, self._key(path)):
             if candidate is None:

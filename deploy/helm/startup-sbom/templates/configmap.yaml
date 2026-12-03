@@ -1,0 +1,27 @@
+{{- include "startup-sbom.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "startup-sbom.fullname" . }}-scripts
+  labels:
+    {{- include "startup-sbom.labels" . | nindent 4 }}
+data:
+  scan.sh: |
+    {{- .Files.Get "files/scan.sh" | nindent 4 }}
+  upload-dtrack.sh: |
+    {{- .Files.Get "files/upload-dtrack.sh" | nindent 4 }}
+  # One "name ref@digest" line per image for the CronJob.
+  targets.txt: |
+    {{- range .Values.cronjob.images }}
+    {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (toString .digest)) }}
+    {{- fail (printf "cronjob.images: %q needs a digest of the form sha256:<64 hex>" (toString .ref)) }}
+    {{- end }}
+    {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._:/-]*$" (toString .ref)) }}
+    {{- fail (printf "cronjob.images: %q is not a valid image reference" (toString .ref)) }}
+    {{- end }}
+    {{- $name := default (.ref | splitList "/" | last | splitList ":" | first) .name }}
+    {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$" $name) }}
+    {{- fail (printf "cronjob.images: name %q may only use letters, digits, '.', '_' and '-'" $name) }}
+    {{- end }}
+    {{ $name }} {{ .ref }}@{{ .digest }}
+    {{- end }}

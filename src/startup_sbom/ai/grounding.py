@@ -316,6 +316,6 @@ def attach_grounding(agent: Agent[Any, Any]) -> None:
             return output
         if ctx.retry < ctx.max_retries:  # accept (and flag) on the last attempt
             ctx.deps.note(f"grounding: {len(issues)} issue(s), asking the model to fix them")
-            raise ModelRetry(feedback(issues))
+            raise ModelRetry(ctx.deps.index.outbound(feedback(issues)))
         ctx.deps.note(f"grounding: {len(issues)} issue(s) remain; flagged in the result")
         return output

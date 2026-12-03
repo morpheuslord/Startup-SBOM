@@ -475,3 +475,21 @@ def test_mariner_container_manifest(make_dir_fs, make_ctx):
         "&upstream=openssl-3.3.3-1.azl3.src.rpm"
     )
     assert any("malformed manifest line" in w for w in ctx.warnings)
+
+
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [("\t", "1"), (" ", "1"), ("\n", "1"), ("pkg", " "), ("pkg", "\t\n"), (" \t ", " ")],
+)
+def test_whitespace_only_name_or_version_is_nameless(name: str, version: str) -> None:
+    # Regression from ClusterFuzzLite: a header named "\t" crashed building its purl.
+    blob = rpm_header(name, version, "1")
+    info = header_to_info(Header(blob), os_info=FEDORA, location="/x", backend="t", warn=print)
+    assert info is None
+
+
+def test_names_with_inner_spaces_still_read() -> None:
+    blob = rpm_header("odd name", "1.0", "1")
+    info = header_to_info(Header(blob), os_info=FEDORA, location="/x", backend="t", warn=print)
+    assert info is not None
+    assert info.record.package.name == "odd name"

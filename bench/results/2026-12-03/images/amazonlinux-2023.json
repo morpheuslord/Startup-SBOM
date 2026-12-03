@@ -1,0 +1,184 @@
+{
+  "name": "amazonlinux-2023",
+  "ref": "amazonlinux:2023",
+  "digest": "sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d",
+  "image_id": "sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d",
+  "pkgdb": "rpm",
+  "truth_packages": 105,
+  "truth_error": null,
+  "tools": {
+    "startup-sbom": {
+      "tool": "startup-sbom",
+      "packages": {
+        "truth": 105,
+        "found": 105,
+        "exact": 105,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "os_packages": 105,
+      "language_packages": 3,
+      "language_vs_others": {
+        "truth": 3,
+        "found": 3,
+        "exact": 3,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 0,
+        "missing_names": [],
+        "extra_names": [],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 1.0
+      },
+      "findings": {
+        "raw_matches": 0,
+        "unique_vulns": 0,
+        "by_severity": {}
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 2.37,
+        "peak_rss_mb": 76.1,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": {
+        "runtime_s": 3.51,
+        "peak_rss_mb": 77.1,
+        "exit_code": 0,
+        "method": "VmHWM of the scanner process, polled every 50 ms"
+      },
+      "triage": {
+        "threats": 0,
+        "act": 0,
+        "attend": 0,
+        "actionable_vulns": 0,
+        "actionable_kev": 0,
+        "by_reachability": {}
+      },
+      "notes": [
+        "vulnerabilities not assessed for 105 rpm packages: Amazon Linux is not covered by OSV.dev (no distro advisory source; NVD CPE matching is available as an opt-in approximation)"
+      ],
+      "error": null
+    },
+    "trivy": {
+      "tool": "trivy",
+      "packages": {
+        "truth": 105,
+        "found": 106,
+        "exact": 105,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 1,
+        "missing_names": [],
+        "extra_names": [
+          "gpg-pubkey"
+        ],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 0.9906
+      },
+      "os_packages": 106,
+      "language_packages": 0,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 0,
+        "unique_vulns": 0,
+        "by_severity": {}
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 0.23,
+        "peak_rss_mb": 116.9,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    },
+    "grype": {
+      "tool": "grype",
+      "packages": {
+        "truth": 105,
+        "found": 106,
+        "exact": 105,
+        "version_mismatch": 0,
+        "missing": 0,
+        "extra": 1,
+        "missing_names": [],
+        "extra_names": [
+          "gpg-pubkey"
+        ],
+        "mismatch_names": [],
+        "recall": 1.0,
+        "precision": 0.9906
+      },
+      "os_packages": 106,
+      "language_packages": 3,
+      "language_vs_others": null,
+      "findings": {
+        "raw_matches": 0,
+        "unique_vulns": 0,
+        "by_severity": {}
+      },
+      "kev_vulns": [],
+      "measurement": {
+        "runtime_s": 4.3,
+        "peak_rss_mb": 222.6,
+        "exit_code": 0,
+        "method": "container StartedAt..FinishedAt; VmHWM of the scanner process, polled every 50 ms"
+      },
+      "cold_measurement": null,
+      "triage": null,
+      "notes": [],
+      "error": null
+    }
+  },
+  "overlap": {
+    "tools": [
+      "grype",
+      "startup-sbom",
+      "trivy"
+    ],
+    "unique": {
+      "grype": 0,
+      "startup-sbom": 0,
+      "trivy": 0
+    },
+    "only": {
+      "grype": 0,
+      "startup-sbom": 0,
+      "trivy": 0
+    },
+    "pairwise": {
+      "grype & startup-sbom": 0,
+      "grype & trivy": 0,
+      "startup-sbom & trivy": 0
+    },
+    "all_tools": 0,
+    "union": 0
+  },
+  "kev": {
+    "subject": "startup-sbom",
+    "reference": 0,
+    "found": 0,
+    "subject_kev": 0,
+    "missed": [],
+    "subject_only": [],
+    "recall": null
+  },
+  "vuln_ids": {
+    "grype": [],
+    "startup-sbom": [],
+    "trivy": []
+  }
+}

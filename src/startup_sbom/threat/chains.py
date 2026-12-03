@@ -33,6 +33,7 @@ from startup_sbom.threat.facts import (
     REMOTE,
     build_facts,
     is_local,
+    strongest_privilege,
 )
 from startup_sbom.threat.narrative import chain_narrative, step_line
 from startup_sbom.threat.reachability import SystemIndex
@@ -42,8 +43,15 @@ from startup_sbom.threat.rules import MITIGATION_DOWNGRADE, Edge, derive
 MAX_DEPTH = 6
 #: Hard cap on paths explored per entry before ranking.
 MAX_PATHS_PER_ENTRY = 200
-GOAL_IMPACT = {"persistence": 1.0, "host": 1.0, "container_escape": 1.0, "root": 0.9}
+GOAL_IMPACT = {
+    "cloud_credentials": 1.0,
+    "persistence": 1.0,
+    "host": 1.0,
+    "container_escape": 1.0,
+    "root": 0.9,
+}
 _DEFAULT_GOAL_SSVC = {
+    "cloud_credentials": SSVCDecision.ATTEND,
     "persistence": SSVCDecision.ATTEND,
     "host": SSVCDecision.ATTEND,
     "container_escape": SSVCDecision.ATTEND,
@@ -211,6 +219,7 @@ def _make_chain(
         mitigated=mitigated,
         narrative="",
         explanation=explanation,
+        terminal_privilege=strongest_privilege(s.to_state for s in steps),
     )
     chain.narrative = narrate(chain)
     return chain

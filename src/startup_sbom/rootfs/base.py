@@ -24,6 +24,7 @@ from startup_sbom.errors import (
     ReadLimitError,
     RootFSError,
     SymlinkLoopError,
+    TargetError,
 )
 from startup_sbom.rootfs.caps import FileCaps, decode_vfs_cap
 
@@ -46,6 +47,7 @@ class FileStat:
     xattrs: dict[str, bytes] = field(default_factory=dict)
     hardlink_of: str | None = None
     layer: int | None = None
+    inode: int | None = None  # only for directory roots (the live host); archives have none
 
     @property
     def is_dir(self) -> bool:
@@ -323,3 +325,26 @@ class RootFS:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+class DetachedRootFS(RootFS):
+    """Stands in for a target that is not there, as in a rematch of a stored inventory.
+
+    Every read raises :class:`~startup_sbom.errors.TargetError` rather than a
+    :class:`RootFSError`, so the ``try_*`` helpers cannot quietly report "missing":
+    a stage that needs the target fails loudly instead of producing different results.
+    """
+
+    name = "detached"
+
+    def _refuse(self) -> TargetError:
+        return TargetError("the target is not available: this scan re-uses a stored inventory")
+
+    def _lstat_raw(self, cpath: str) -> FileStat | None:
+        raise self._refuse()
+
+    def _listdir_raw(self, cpath: str) -> list[str]:
+        raise self._refuse()
+
+    def _open_raw(self, cpath: str) -> BinaryIO:
+        raise self._refuse()

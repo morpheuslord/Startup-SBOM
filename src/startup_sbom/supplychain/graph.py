@@ -39,6 +39,7 @@ from startup_sbom.models import (
     PackageType,
     Report,
     Service,
+    SupplyChainInventory,
 )
 from startup_sbom.pkgdb.ownership import FileOwnerIndex
 from startup_sbom.rootfs import RootFS, normalize
@@ -97,21 +98,30 @@ def is_language_package(pkg: Package) -> bool:
 
 # --------------------------------------------------------------------------- running set
 class _Canon:
-    """Canonicalise in-image paths (through the target's symlinks when ``fs`` is given)."""
+    """Canonicalise in-image paths (through the target's symlinks when ``fs`` is given).
 
-    def __init__(self, fs: RootFS | None) -> None:
+    ``record`` holds every resolution that changed a path.  A scan fills it; a rematch,
+    which has no target to resolve against, reads the answers back from it.
+    """
+
+    def __init__(self, fs: RootFS | None, record: dict[str, str] | None = None) -> None:
         self._fs = fs
         self._cache: dict[str, str] = {}
+        self._record = record if record is not None else {}
 
     def __call__(self, path: str) -> str:
         hit = self._cache.get(path)
+        if hit is None:
+            hit = self._record.get(path)
         if hit is None:
             try:
                 norm = normalize(path)
             except RootFSError:  # hostile path strings (NUL bytes)
                 norm = path
             hit = (self._fs.try_resolve(norm) if self._fs is not None else None) or norm
-            self._cache[path] = hit
+            if hit != path:
+                self._record[path] = hit
+        self._cache[path] = hit
         return hit
 
 
@@ -138,11 +148,21 @@ class RunningSet:
 
 
 def compute_running(
-    report: Report, owners: FileOwnerIndex | None = None, fs: RootFS | None = None
+    report: Report,
+    owners: FileOwnerIndex | None = None,
+    fs: RootFS | None = None,
+    *,
+    inventory: SupplyChainInventory | None = None,
 ) -> RunningSet:
-    """Derive the :class:`RunningSet` of ``report`` (pure; never touches package data)."""
-    canon = _Canon(fs)
+    """Derive the :class:`RunningSet` of ``report`` (pure; never touches package data).
+
+    With ``inventory``, path resolutions and file owners are written to it, and read
+    back from it when ``fs``/``owners`` are absent: a scan records what a rematch replays.
+    """
+    canon = _Canon(fs, inventory.paths if inventory is not None else None)
     rs = RunningSet(canon=canon)
+    if inventory is not None:
+        rs.file_owner = inventory.file_owners
     for binary in report.binaries:
         rs.binaries.setdefault(canon(binary.path), binary)
     for svc in report.services:

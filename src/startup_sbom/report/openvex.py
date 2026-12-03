@@ -15,7 +15,15 @@ from enum import StrEnum
 
 from packageurl import PackageURL
 
-from startup_sbom.models import Reachability, Report, Threat, Vulnerability, VulnStatus
+from startup_sbom.models import (
+    Reachability,
+    Report,
+    Threat,
+    VexClaim,
+    VexOrigin,
+    Vulnerability,
+    VulnStatus,
+)
 from startup_sbom.report.native import (
     PROJECT_URL,
     REACHABLE,
@@ -52,6 +60,38 @@ class VexVerdict:
     upstream: bool = False  # True when the status came from the distribution advisory
 
 
+def vex_decision(v: Vulnerability) -> VexClaim | None:
+    """The ingested VEX statement that decided ``v``'s status, if one did.
+
+    Operator statements always decide; a vendor statement decides only when it changed
+    the matcher's status (vendor ``affected`` statements are citations).
+    """
+    for claim in v.vex:
+        if claim.applied and (claim.origin is VexOrigin.USER or v.status_before_vex is not None):
+            return claim
+    return None
+
+
+def _ingested(claim: VexClaim, reach: Reachability) -> VexVerdict:
+    who = "Operator VEX" if claim.origin is VexOrigin.USER else f"{claim.author or 'Vendor'} VEX"
+    note = f"{who} ({claim.source}): {claim.status.value.replace('_', ' ')}."
+    if claim.statement:
+        note += f" {claim.statement}"
+    action = None
+    if claim.status is VulnStatus.AFFECTED:
+        action = claim.action or "The VEX statement gives no action; follow its source."
+    elif claim.action:
+        note += f" {claim.action}"
+    return VexVerdict(
+        VexStatus(claim.status.value),
+        reach,
+        justification=claim.justification if claim.status is VulnStatus.NOT_AFFECTED else None,
+        note=note,
+        action=action,
+        upstream=True,
+    )
+
+
 def assess(
     v: Vulnerability,
     reach: Reachability,
@@ -59,6 +99,9 @@ def assess(
     options: RenderOptions,
 ) -> VexVerdict:
     """Decide the VEX status of ``v`` given its reachability."""
+    claim = vex_decision(v)
+    if claim is not None:
+        return _ingested(claim, reach)
     if v.status is VulnStatus.FIXED:
         return VexVerdict(
             VexStatus.FIXED,
@@ -154,7 +197,8 @@ def build_openvex(report: Report, options: RenderOptions) -> dict[str, object]:
         if aliases:
             stmt["vulnerability"] = {"name": v.id, "aliases": aliases}
         if verdict.status is VexStatus.NOT_AFFECTED:
-            stmt["justification"] = verdict.justification
+            if verdict.justification:  # ingested VEX may carry only an impact statement
+                stmt["justification"] = verdict.justification
             stmt["impact_statement"] = verdict.note
         elif verdict.status is VexStatus.AFFECTED:
             stmt["action_statement"] = verdict.action

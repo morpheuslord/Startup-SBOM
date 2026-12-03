@@ -11,13 +11,15 @@ Grammar (``startup-sbom scan <target>``)::
     docker:<ref>          live engine: container first, then image (also podman:, nerdctl:)
     docker-container:<c>  container only (also podman-/nerdctl-container:, container:)
     docker-image:<ref>    image only (also podman-/nerdctl-image:, image:)
+    registry:<ref>        pull from a registry over HTTPS, no engine (e.g. registry:alpine:3.20)
 
 An existing path is auto-detected.  A bare non-path string is rejected instead
-of silently pulling from a registry.
+of silently pulling from a registry; pulls happen only with an explicit ``registry:``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 
 from startup_sbom.errors import RootFSError, TargetError
 from startup_sbom.models import ContainerInfo, TargetInfo
+from startup_sbom.net import TlsTrust
 from startup_sbom.rootfs import DirectoryRootFS, RootFS
 from startup_sbom.sources.archive import (
     DEFAULT_MAX_ENTRIES,
@@ -42,6 +45,7 @@ from startup_sbom.sources.compression import DEFAULT_MAX_BYTES, Workspace
 from startup_sbom.sources.engine import ENGINE_SCHEMES, open_engine_target
 from startup_sbom.sources.host import open_host
 from startup_sbom.sources.oci import Platform
+from startup_sbom.sources.registry import REGISTRY, ImageReference, open_registry
 from startup_sbom.sources.validate import is_container_ref, is_image_ref
 
 DIR = "dir"
@@ -49,8 +53,10 @@ HOST = "host"
 ARCHIVE = "archive"  # file whose kind is sniffed on open
 
 PATH_SCHEMES = frozenset({DIR, ROOTFS_TAR, DOCKER_ARCHIVE, OCI_DIR, OCI_ARCHIVE, ARCHIVE})
+#: Schemes whose target may be a single archive file.
+FILE_SCHEMES = frozenset({ROOTFS_TAR, DOCKER_ARCHIVE, OCI_ARCHIVE, ARCHIVE})
 SCHEME_ALIASES = {"file": ROOTFS_TAR, "rootfs": ROOTFS_TAR}
-SCHEMES = frozenset({*PATH_SCHEMES, HOST, *ENGINE_SCHEMES})
+SCHEMES = frozenset({*PATH_SCHEMES, HOST, REGISTRY, *ENGINE_SCHEMES})
 
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
@@ -65,6 +71,26 @@ class TargetSpec:
     def __str__(self) -> str:
         return f"{self.scheme}:{self.reference}"
 
+    @property
+    def label(self) -> str:
+        """How reports name this target (an auto-detected archive keeps its bare path)."""
+        return self.reference if self.scheme == ARCHIVE else str(self)
+
+    def content_digest(self) -> str | None:
+        """``sha256:<hex>`` of an archive file, computed without opening it as a target.
+
+        ``None`` for everything else: directories, the host and containers can change
+        under the same name, and image layouts or engine images are identified by
+        their manifest digest once acquired (:attr:`AcquiredTarget.image_digest`).
+        """
+        if self.scheme not in FILE_SCHEMES or not os.path.isfile(self.reference):
+            return None
+        try:
+            with open(self.reference, "rb") as fh:
+                return "sha256:" + hashlib.file_digest(fh, "sha256").hexdigest()
+        except OSError as exc:
+            raise TargetError(f"cannot read {self.reference}: {exc.strerror or exc}") from exc
+
 
 @dataclass(slots=True)
 class AcquiredTarget:
@@ -76,6 +102,16 @@ class AcquiredTarget:
     live_host: bool = False
     warnings: list[str] = field(default_factory=list)
     _workspace: Workspace | None = field(default=None, repr=False)
+
+    @property
+    def image_digest(self) -> str | None:
+        """Manifest (or config) digest when the target is an image, else ``None``.
+
+        A running container's filesystem differs from its image, so it has none.
+        """
+        if self.container is None or self.container.kind != "image":
+            return None
+        return self.target.digest
 
     def close(self) -> None:
         """Release the filesystem and delete the scan workspace (idempotent)."""
@@ -97,9 +133,9 @@ def _hint(spec: str) -> str:
     return (
         f"{spec!r} is not an existing path. Prefix it with a scheme, e.g. "
         f"docker:{spec} (local container or image), docker-image:{spec}, "
-        f"podman:{spec}, docker-archive:<file>, oci-archive:<file>, tar:<file> or dir:<path>. "
-        "Images are never pulled from a registry implicitly; use `docker pull` or "
-        "`skopeo copy` first."
+        f"podman:{spec}, registry:{spec} (pull over HTTPS), docker-archive:<file>, "
+        "oci-archive:<file>, tar:<file> or dir:<path>. "
+        "Images are never pulled from a registry implicitly."
     )
 
 
@@ -139,11 +175,6 @@ def parse_target(spec: str) -> TargetSpec:
         return _auto_path(spec)
     scheme, sep, rest = spec.partition(":")
     scheme = SCHEME_ALIASES.get(scheme.lower(), scheme.lower()) if sep else ""
-    if scheme == "registry":
-        raise TargetError(
-            "registry: pulls are not supported; fetch the image first, e.g. "
-            "`skopeo copy docker://<ref> oci-archive:img.tar`, then scan oci-archive:img.tar"
-        )
     if scheme not in SCHEMES:
         if _looks_like_path(spec) and not (is_image_ref(spec) or is_container_ref(spec)):
             raise TargetError(f"path does not exist: {spec}")
@@ -154,6 +185,8 @@ def parse_target(spec: str) -> TargetSpec:
         return TargetSpec(HOST, "/")
     if scheme in PATH_SCHEMES:
         return _parse_path(scheme, rest)
+    if scheme == REGISTRY:
+        return _parse_registry(rest)
     return _parse_engine(scheme, rest)
 
 
@@ -165,7 +198,16 @@ def validate_spec(ts: TargetSpec) -> TargetSpec:
         return _parse_path(ts.scheme, ts.reference)
     if ts.scheme in ENGINE_SCHEMES:
         return _parse_engine(ts.scheme, ts.reference)
+    if ts.scheme == REGISTRY:
+        return _parse_registry(ts.reference)
     raise TargetError(f"unsupported target scheme {ts.scheme!r}")
+
+
+def _parse_registry(ref: str) -> TargetSpec:
+    if not ref:
+        raise TargetError("registry: requires an image reference, e.g. registry:alpine:3.20")
+    ImageReference.parse(ref)
+    return TargetSpec(REGISTRY, ref)
 
 
 def _parse_path(scheme: str, rest: str) -> TargetSpec:
@@ -204,17 +246,26 @@ def open_target(
     platform: str | None = None,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_entries: int = DEFAULT_MAX_ENTRIES,
+    offline: bool = False,
+    tls: TlsTrust | None = None,
 ) -> AcquiredTarget:
     """Acquire a target as a read-only :class:`RootFS` plus out-of-band metadata.
 
     ``platform`` selects a manifest of a multi-platform image (default: linux/<host
-    arch>).  ``max_bytes`` caps engine output, decompressed data and total layer
-    size; ``max_entries`` caps archive/VFS entries.  Temp files live in one private
-    ``mkdtemp`` directory removed by :meth:`AcquiredTarget.close` (and on errors).
+    arch>).  ``max_bytes`` caps engine output, downloads, decompressed data and total
+    layer size; ``max_entries`` caps archive/VFS entries.  Temp files live in one
+    private ``mkdtemp`` directory removed by :meth:`AcquiredTarget.close` (and on
+    errors).  ``offline`` refuses targets that need the network (``registry:``);
+    ``tls`` is the CA trust for that network access (``--ca-bundle`` / ``--system-trust``).
     """
     ts = validate_spec(spec) if isinstance(spec, TargetSpec) else parse_target(spec)
+    if offline and ts.scheme == REGISTRY:
+        raise TargetError(
+            "registry: needs network access and --offline is set; pull the image into an "
+            "OCI archive elsewhere and scan oci-archive:<file> instead"
+        )
     plat = Platform.parse(platform) if platform else None
-    reference = ts.reference if ts.scheme == ARCHIVE else str(ts)
+    reference = ts.label
     if ts.scheme == HOST:
         fs = open_host()
         return AcquiredTarget(fs, TargetInfo(kind=HOST, reference="/"), None, live_host=True)
@@ -228,7 +279,7 @@ def open_target(
 
     ws = Workspace(max_bytes=max_bytes)
     try:
-        opened = _open_in_workspace(ts, ws, reference, plat, max_entries)
+        opened = _open_in_workspace(ts, ws, reference, plat, max_entries, tls)
     except BaseException:
         ws.close()
         raise
@@ -236,7 +287,12 @@ def open_target(
 
 
 def _open_in_workspace(
-    ts: TargetSpec, ws: Workspace, reference: str, plat: Platform | None, max_entries: int
+    ts: TargetSpec,
+    ws: Workspace,
+    reference: str,
+    plat: Platform | None,
+    max_entries: int,
+    tls: TlsTrust | None = None,
 ) -> Opened:
     if ts.scheme == ROOTFS_TAR:
         return open_rootfs_tar(ts.reference, ws, reference=reference, max_entries=max_entries)
@@ -252,6 +308,10 @@ def _open_in_workspace(
             reference=reference,
             platform=plat,
             max_entries=max_entries,
+        )
+    if ts.scheme == REGISTRY:
+        return open_registry(
+            ts.reference, ws, reference=reference, platform=plat, max_entries=max_entries, tls=tls
         )
     if ts.scheme in ENGINE_SCHEMES:
         if sys.platform == "win32" and ts.scheme.startswith("nerdctl"):

@@ -17,6 +17,7 @@ import typer
 
 from startup_sbom.ai import AIError
 from startup_sbom.ai.providers import PRICES, PRIORITY, PROVIDERS, available_providers
+from startup_sbom.ai.redact import RedactMode
 from startup_sbom.models import Report
 from startup_sbom.textsafe import safe
 
@@ -56,9 +57,12 @@ def _fail(exc: Exception) -> typer.Exit:
 
 
 def _load_report(path: Path) -> Report:
+    from startup_sbom.errors import InputError
+    from startup_sbom.report.native import load_report
+
     try:
-        return Report.model_validate_json(path.read_bytes())
-    except (OSError, ValueError) as exc:
+        return load_report(path)
+    except InputError as exc:
         raise _fail(exc) from exc
 
 
@@ -97,6 +101,14 @@ def analyze(
             "always off for offline scans).",
         ),
     ] = None,
+    redact: Annotated[
+        RedactMode | None,
+        typer.Option(
+            "--redact",
+            help="Mask file paths, package identities or both before anything is sent "
+            "to the provider; answers are unmasked locally.",
+        ),
+    ] = None,
     fmt: Annotated[OutputFmt, typer.Option("--format", "-f")] = OutputFmt.text,
     output: Annotated[Path | None, typer.Option("--output", "-o", dir_okay=False)] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress on stderr.")] = False,
@@ -120,6 +132,7 @@ def analyze(
             max_cost_usd=max_cost if max_cost > 0 else None,
             stream=None if quiet else _progress,
             web_search=web_search,
+            redact=redact,
         )
         rendered = render_assessment(assessment, fmt.value, report=report)
     except AIError as exc:
@@ -176,7 +189,11 @@ def providers() -> None:
     for name in PRIORITY:
         info = PROVIDERS[name]
         state = "configured" if configured[name] else f"set {' or '.join(info.env)}"
+        if not info.auto:
+            state += "; used only with --provider/--model, never as a fallback"
         typer.echo(f"{name}  ({state})")
+        if info.auth:
+            typer.echo(f"  auth: {info.auth}")
         for tier in ("cheap", "balanced", "quality"):
             model = info.profiles[tier]
             price = PRICES.get(model)

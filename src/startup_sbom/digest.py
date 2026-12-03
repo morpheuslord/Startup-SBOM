@@ -21,6 +21,7 @@ from startup_sbom.models import (
     Report,
     Service,
     Severity,
+    SupplyChain,
     Threat,
     Vulnerability,
 )
@@ -182,8 +183,7 @@ def chains_digest(report: Report) -> Digest:
     )
 
 
-def supply_chain_digest(report: Report) -> Digest:
-    sc = report.supply_chain
+def supply_chain_digest(sc: SupplyChain) -> Digest:
     kinds = Counter(f.kind for f in sc.findings)
     widest = sorted(sc.blast_radius, key=lambda b: (-len(b.services), b.package))[:3]
     msg = f"{len(sc.findings):,} supply-chain finding(s)"

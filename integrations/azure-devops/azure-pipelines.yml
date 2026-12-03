@@ -1,0 +1,70 @@
+# Startup-SBOM scan job for Azure DevOps (container job + SARIF upload).
+#
+# The job runs inside the published container image. Azure container jobs need a
+# container without ENTRYPOINT whose user may run groupadd/useradd, so the options
+# below clear the entrypoint and start it as root; the agent then runs the steps as
+# its own user. SSBOM_TARGET points at an image archive an earlier job published,
+# for example with `docker save -o image.tar app`.
+#
+# results.sarif is published as the build artifact "CodeAnalysisLogs", which the
+# "SARIF SAST Scans Tab" extension shows on the run's Scans tab. With GitHub Advanced
+# Security for Azure DevOps enabled, uncomment the AdvancedSecurity-Publish step to
+# send it to Advanced Security instead.
+
+trigger: none
+
+parameters:
+  - name: failOn
+    displayName: Fail when a finding reaches
+    type: string
+    default: high
+    values: [none, low, medium, high, critical, attend, act]
+
+variables:
+  SSBOM_TARGET: docker-archive:$(Pipeline.Workspace)/image/image.tar
+  SSBOM_OUTPUT: $(Build.ArtifactStagingDirectory)/startup-sbom-out
+
+resources:
+  containers:
+    - container: startup_sbom
+      image: ghcr.io/morpheuslord/startup-sbom:2.1.0  # pin by digest in production
+      options: --entrypoint "" --user 0:0
+
+jobs:
+  - job: startup_sbom
+    displayName: Startup-SBOM scan
+    pool:
+      vmImage: ubuntu-latest
+    container: startup_sbom
+    steps:
+      # Bring in the image archive an earlier stage published, e.g.:
+      # - download: current
+      #   artifact: image
+      - script: >-
+          startup-sbom scan "$(SSBOM_TARGET)"
+          -f sarif -f cyclonedx -f json
+          --fail-on "${{ parameters.failOn }}"
+          -o "$(SSBOM_OUTPUT)"
+        displayName: Scan
+        env:
+          STARTUP_SBOM_CACHE_DIR: $(Pipeline.Workspace)/.startup-sbom-cache
+
+      - task: PublishBuildArtifacts@1
+        displayName: Publish SARIF for the Scans tab
+        condition: succeededOrFailed()
+        inputs:
+          PathtoPublish: $(SSBOM_OUTPUT)/results.sarif
+          ArtifactName: CodeAnalysisLogs
+
+      - task: PublishBuildArtifacts@1
+        displayName: Publish all reports
+        condition: succeededOrFailed()
+        inputs:
+          PathtoPublish: $(SSBOM_OUTPUT)
+          ArtifactName: startup-sbom
+
+      # - task: AdvancedSecurity-Publish@1
+      #   displayName: Publish SARIF to Advanced Security
+      #   condition: succeededOrFailed()
+      #   inputs:
+      #     SarifsInputDirectory: $(SSBOM_OUTPUT)

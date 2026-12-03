@@ -2,7 +2,8 @@
 
 A :class:`FactBase` is the static ground truth the rules reason over: the
 reversed threats, the services that run them, privileged binaries, the kernel,
-container posture, writable units and supply-chain blast-radius edges.  Callers
+container posture, writable units, supply-chain blast-radius edges and whether
+cloud credentials sit on the machine.  Callers
 may add facts the scanner could not see (e.g. world-writable unit files) through
 ``extra_facts``.
 """
@@ -13,12 +14,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from startup_sbom.explain.attribution import FORMULA_VERSION, likelihood_of
+from startup_sbom.identity import NON_CLOUD_PROVIDERS
 from startup_sbom.models import (
     Activation,
+    Binary,
     Consequence,
+    IdentityHints,
     Reachability,
     Report,
     Service,
+    TerminalPrivilege,
     Threat,
     TriggerKind,
 )
@@ -36,7 +41,9 @@ ROOT = "root"
 CONTAINER_ESCAPE = "container_escape"
 HOST = "host"
 PERSISTENCE = "persistence"
+CLOUD_CREDENTIALS = "cloud_credentials"
 GOAL_RANK = {
+    CLOUD_CREDENTIALS: 6,
     PERSISTENCE: 5,
     HOST: 4,
     CONTAINER_ESCAPE: 3,
@@ -44,9 +51,31 @@ GOAL_RANK = {
 }
 
 
+#: Privilege each lattice state stands for; outcome states (persistence, cloud
+#: credentials) and ``remote`` grant none on the system itself.
+_PRIVILEGE_ORDER = list(TerminalPrivilege)
+
+
 def is_local(state: str) -> bool:
     """True for any ``local:*`` foothold state."""
     return state.startswith("local:")
+
+
+def privilege_of(state: str) -> TerminalPrivilege | None:
+    """The system privilege a lattice state means, or ``None`` for outcomes."""
+    if is_local(state):
+        return TerminalPrivilege.USER
+    return {
+        ROOT: TerminalPrivilege.ROOT,
+        CONTAINER_ESCAPE: TerminalPrivilege.CONTAINER_ESCAPE,
+        HOST: TerminalPrivilege.HOST,
+    }.get(state)
+
+
+def strongest_privilege(states: Iterable[str]) -> TerminalPrivilege | None:
+    """Highest privilege among ``states`` (``None`` when none grants any)."""
+    held = [p for p in (privilege_of(s) for s in states) if p is not None]
+    return max(held, key=_PRIVILEGE_ORDER.index) if held else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +178,26 @@ class BlastEdgeFact:
     threat_id: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class CloudFact:
+    """Cloud credentials reachable from root on this machine (R13).
+
+    Set when cloud-init recorded a cloud instance, a cloud agent is installed, or
+    credential files are present.  Instance-role credentials come from the
+    metadata service; agent and file credentials are read from disk.
+    """
+
+    provider: str | None
+    instance_id: str | None
+    agents: tuple[str, ...]
+    credential_files: tuple[str, ...]
+
+    @property
+    def metadata_service(self) -> bool:
+        """True when the credentials come from the instance metadata service."""
+        return bool(self.instance_id or self.agents) and self.provider not in NON_CLOUD_PROVIDERS
+
+
 @dataclass(slots=True)
 class FactBase:
     """All facts for one host, indexed for the rule engine."""
@@ -160,6 +209,7 @@ class FactBase:
     container: ContainerFact | None = None
     writable_units: list[WritableUnitFact] = field(default_factory=list)
     blast_edges: list[BlastEdgeFact] = field(default_factory=list)
+    cloud: CloudFact | None = None
 
     def local_states(self) -> list[str]:
         """Candidate local footholds: the unprivileged default plus every service account."""
@@ -189,9 +239,6 @@ def build_facts(
     for svc in index.services.values():
         if svc.masked or not svc.starts_automatically:
             continue
-        svc_bins = index.service_binaries.get(svc.id, [])
-        caps = sorted({c for b in svc_bins for c in dangerous_caps(b)})
-        amb = sorted(set(svc.hardening.ambient_capabilities) & _DANGEROUS)
         fb.services[svc.id] = ServiceFact(
             id=svc.id,
             user=service_user(svc),
@@ -199,7 +246,7 @@ def build_facts(
             enabled_at_boot=_enabled_at_boot(svc),
             on_demand=_on_demand(svc),
             is_entrypoint=index.is_entrypoint(svc),
-            dangerous_caps=tuple(sorted(set(caps) | set(amb))),
+            dangerous_caps=service_dangerous_caps(svc, index.service_binaries.get(svc.id, [])),
             docker_socket=_mounts_docker_sock(svc),
             no_new_privileges=svc.hardening.no_new_privileges,
             mitigations=(("NoNewPrivileges=yes",) if svc.hardening.no_new_privileges else ()),
@@ -256,16 +303,39 @@ def build_facts(
             )
             fb.blast_edges.append(BlastEdgeFact(br.package, sid, exposed, tid))
 
+    fb.cloud = _cloud_fact(report.identity)
+
     if extra_facts:
         for fact in extra_facts:
             _add_extra(fb, fact)
     return fb
 
 
+def _cloud_fact(hints: IdentityHints | None) -> CloudFact | None:
+    """Cloud credential fact from the identity hints, or ``None`` when there is no sign."""
+    if hints is None:
+        return None
+    cloud_init = bool(hints.instance_id) and hints.cloud_provider not in NON_CLOUD_PROVIDERS
+    if not (cloud_init or hints.cloud_agents or hints.credential_files):
+        return None
+    return CloudFact(
+        provider=hints.cloud_provider,
+        instance_id=hints.instance_id if cloud_init else None,
+        agents=tuple(hints.cloud_agents),
+        credential_files=tuple(hints.credential_files),
+    )
+
+
 _DANGEROUS = frozenset(
     {"CAP_SYS_ADMIN", "CAP_SYS_MODULE", "CAP_SYS_PTRACE", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH",
      "CAP_SYS_RAWIO", "CAP_SETUID", "CAP_SETGID", "CAP_NET_ADMIN", "CAP_SYS_BOOT"}
 )  # fmt: skip
+
+
+def service_dangerous_caps(svc: Service, binaries: Iterable[Binary]) -> tuple[str, ...]:
+    """Root-equivalent capabilities a service holds: file caps of its binaries + ambient."""
+    caps = {c for b in binaries for c in dangerous_caps(b)}
+    return tuple(sorted(caps | (set(svc.hardening.ambient_capabilities) & _DANGEROUS)))
 
 
 def _threat_fact(t: Threat) -> ThreatFact:
@@ -324,3 +394,5 @@ def _add_extra(fb: FactBase, fact: object) -> None:
         fb.blast_edges.append(fact)
     elif isinstance(fact, KernelFact):
         fb.kernel.append(fact)
+    elif isinstance(fact, CloudFact):
+        fb.cloud = fact

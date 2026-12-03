@@ -27,14 +27,20 @@ EXPECTED = {
     "json": "report.json",
     "cyclonedx": "sbom.cdx.json",
     "spdx": "sbom.spdx.json",
+    "spdx3": "sbom.spdx3.json",
     "sarif": "results.sarif",
     "openvex": "vex.openvex.json",
     "cdx-vex": "vex.cdx.json",
+    "csaf-vex": "vex.csaf.json",
     "markdown": "report.md",
     "html": "report.html",
     "dot": "attack-graph.dot",
     "mermaid": "attack-graph.mmd",
+    "defectdojo": "findings.defectdojo.json",
+    "ocsf": "findings.ocsf.jsonl",
 }
+# JSON Lines formats: a report without findings is legitimately an empty file.
+EMPTY_OK = {"ocsf"}
 
 
 def _shuffled(report: Report) -> Report:
@@ -54,8 +60,14 @@ def _shuffled(report: Report) -> Report:
 
 def test_registry() -> None:
     binary = {"pdf": "report.pdf"}  # bytes-only formats (see test_pdf.py)
-    assert {k: v.default_filename for k, v in FORMATS.items()} == {**EXPECTED, **binary}
+    directory = {"fixes": "fixes"}  # writes a directory (see explain/test_fix_artifacts.py)
+    assert {k: v.default_filename for k, v in FORMATS.items()} == {
+        **EXPECTED,
+        **binary,
+        **directory,
+    }
     assert {k for k, v in FORMATS.items() if v.binary} == set(binary)
+    assert {k for k, v in FORMATS.items() if v.directory} == set(directory)
     for name, spec in FORMATS.items():
         assert spec.name == name
         assert callable(spec.render)
@@ -74,7 +86,7 @@ def test_every_format_renders_deterministically(report: Report, fmt: str) -> Non
 def test_every_format_handles_empty_report(fmt: str) -> None:
     base = build_report()
     empty = Report(metadata=base.metadata)
-    assert render(empty, fmt).strip()
+    assert render(empty, fmt).strip() or fmt in EMPTY_OK
 
 
 def test_render_does_not_mutate_input(report: Report) -> None:

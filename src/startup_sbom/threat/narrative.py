@@ -39,6 +39,8 @@ def postcondition_phrase(postcondition: str, run_as: str | None) -> str:
         return "code execution as root"
     if postcondition == "container_escape":
         return "escape from the container to the host"
+    if postcondition == "cloud_credentials":
+        return "the machine's cloud credentials"
     if postcondition.startswith("local:"):
         return f"code execution as {postcondition.split(':', 1)[1]}"
     if postcondition == "remote":

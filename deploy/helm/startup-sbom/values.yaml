@@ -1,0 +1,166 @@
+# Startup-SBOM Helm chart. Full guide: Docs/kubernetes.md in the repository.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/morpheuslord/startup-sbom
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Pin by digest in production (sha256:...). When set it replaces the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  # Defaults to the release's full name.
+  name: ""
+  # For example an IRSA or Workload Identity binding used by the S3 uploader.
+  annotations: {}
+
+# Report formats written for every scan (-f). cyclonedx is needed for Dependency-Track.
+formats:
+  - json
+  - cyclonedx
+
+# Extra arguments added to every `startup-sbom scan` (one list item per argument).
+extraScanArgs: []
+
+# Keep this many past runs per scanned subject in the output volume (0 keeps all).
+keepRuns: 5
+
+# Scratch space for image layers and temporary files (TMPDIR).
+tmp:
+  sizeLimit: 20Gi
+
+# Vulnerability data for scans (STARTUP_SBOM_CACHE_DIR).
+intel:
+  # PVC holding a filled cache (for example from `startup-sbom db update`), mounted
+  # read-only. Empty: each pod starts with an empty cache.
+  existingClaim: ""
+  # Import a signed intel bundle into the pod's cache before scanning. Needs a
+  # startup-sbom version with `db import` (the air-gap bundle feature).
+  bundle:
+    enabled: false
+    # PVC that holds the bundle file.
+    claimName: ""
+    file: intel.tar.zst
+
+# ---------------------------------------------------------------------------
+# CronJob: scan workload images by digest through the registry: target.
+# ---------------------------------------------------------------------------
+cronjob:
+  enabled: true
+  schedule: "0 3 * * *"
+  timeZone: ""
+  # Scan without network access (needs intel data, and the registry must still be
+  # reachable for registry: targets, so this is normally false here).
+  offline: false
+  # Images to scan. Digests are required so every scan is reproducible.
+  #   - ref: docker.io/library/nginx
+  #     digest: sha256:...
+  #     name: nginx            # optional, used for the output folder and DT project
+  images: []
+  # Image platform for multi-arch indexes, e.g. linux/arm64.
+  platform: ""
+  # Secret of type kubernetes.io/dockerconfigjson for private registries. It is
+  # mounted as ~/.docker/config.json, which the registry: target reads.
+  dockerConfigSecret: ""
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 1
+  activeDeadlineSeconds: 14400
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# DaemonSet: scan each node's root filesystem read-only. Off by default because it
+# needs a hostPath volume; read Docs/kubernetes.md#daemonset-permissions first.
+# ---------------------------------------------------------------------------
+daemonset:
+  enabled: false
+  # Seconds between scans of the same node.
+  interval: 86400
+  offline: true
+  # Host directory to scan, mounted read-only at /host.
+  hostRoot: /
+  # Kernel-enforced read-only for every mount below hostRoot (Kubernetes 1.30+).
+  # IfPossible | Enabled | "" (omit the field on clusters that reject it).
+  recursiveReadOnly: IfPossible
+  # Run the scanner as uid 0 (still with no capabilities) to read root-only files
+  # such as /etc/sudoers.d or /root. See the docs for what this exposes.
+  runAsRoot: false
+  # Also scan running containers' root filesystems under the containerd task
+  # directory. Needs HostToContainer mount propagation, which rules out
+  # recursiveReadOnly; see the docs before enabling.
+  runningContainers:
+    enabled: false
+    taskDir: /run/containerd/io.containerd.runtime.v2.task/k8s.io
+  priorityClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  nodeSelector:
+    kubernetes.io/os: linux
+  # Add `- operator: Exists` to also scan control-plane and tainted nodes.
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Outputs. Any combination; reports always land in /out first.
+# ---------------------------------------------------------------------------
+output:
+  pvc:
+    enabled: true
+    # Use an existing claim instead of creating one. The DaemonSet needs
+    # ReadWriteMany when more than one node writes to it.
+    existingClaim: ""
+    size: 5Gi
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+
+  # Upload with your own tooling; the chart adds no credentials to startup-sbom.
+  # The default command syncs /out with the AWS CLI using the pod's identity
+  # (IRSA / EKS Pod Identity via serviceAccount.annotations, or extraEnv).
+  s3:
+    enabled: false
+    bucket: ""
+    prefix: startup-sbom
+    image: amazon/aws-cli:2.32.0@sha256:bb82c6ce5c78cd8aad48d0003ab097c858cda14f9ce389c2345c50cce0104efd
+    # Replaces the default sync command (run with /bin/sh -c).
+    command: ""
+    # Seconds between syncs in the DaemonSet (the CronJob syncs once per run).
+    interval: 300
+    extraEnv: []
+    envFrom: []
+
+  dependencyTrack:
+    enabled: false
+    # Base URL of the API server, e.g. https://dtrack.example.com
+    url: ""
+    apiKeySecret:
+      name: ""
+      key: api-key
+    # ConfigMap with a CA bundle (key ca.crt) for a private CA.
+    caConfigMap: ""
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    interval: 300
+
+podAnnotations: {}
+podLabels: {}

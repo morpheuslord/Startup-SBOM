@@ -36,11 +36,50 @@ nav:
       - Package Databases: package-databases.md
       - Init Systems: init-systems.md
       - Vulnerabilities and Threats: vulnerabilities-and-threats.md
+      - Runtime Evidence: runtime-evidence.md
       - Chroot Mode: chroot-mode.md
-  - Outputs: outputs.md
-  - Live Scanning: live-scanning.md
+  - Targets:
+      - Registry Targets: registry-targets.md
+      - Live Scanning: live-scanning.md
+      - Kubernetes: kubernetes.md
+  - Outputs:
+      - Outputs: outputs.md
+      - Enrich an Existing SBOM: enrich.md
+      - Fix Artifacts: fix-artifacts.md
+      - Compliance Profiles: compliance.md
+  - Gating and Change Tracking:
+      - Policy and Exceptions: policy.md
+      - Diff Mode: diff.md
+      - Rematch and Result Cache: rematch.md
+  - Integrations:
+      - Integration: integration.md
+      - CI Templates: ci-templates.md
+      - Dependency-Track: dependency-track.md
+      - DefectDojo: defectdojo.md
+      - SIEM / OCSF: siem-ocsf.md
+      - Corporate Networks: corporate-networks.md
   - Intelligence and AI: intelligence-and-ai.md
-  - Integration: integration.md
+  - Benchmark: benchmark.md
+  - Project:
+      - Support and Stability: support.md
+      - OpenSSF Best Practices: openssf-best-practices-answers.md
+      - Starter Issues: design/good-first-issues.md
+  - Design Notes:
+      - Enrich Mode Design: design/enrich.md
+      - VEX Ingest Design: design/vex-ingest.md
+      - Policy and Diff Design: design/policy-and-diff.md
+      - Rematch and Result Cache Design: design/rematch-and-cache.md
+      - Corporate Networks Design: design/corporate-networks.md
+      - Enterprise LLM Routes Design: design/enterprise-llm.md
+      - Attestations and Integrations Design: design/attestations-and-integrations.md
+      - SPDX 3.0.1 Output Design: design/spdx3.md
+      - Conformance Profiles Design: design/compliance.md
+      - Registry Target Design: design/registry-target.md
+      - Runtime Evidence and Fixes Design: design/runtime-and-fixes.md
+      - Kubernetes Operator Design: design/k8s-operator.md
+      - Cloud Disk Scanning Design: design/cloud-disk-scanning.md
+      - cloudg Exchange Design: design/cloudg-exchange.md
+      - Benchmark Design: design/benchmark.md
 
 theme:
   name: material

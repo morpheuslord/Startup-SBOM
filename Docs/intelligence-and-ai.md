@@ -30,7 +30,44 @@ Startup-SBOM is a glass-box system — a closed-form risk formula, published SSV
 
 `startup-sbom ai analyze report.json` (extra `startup-sbom[ai]`, built on **pydantic-ai**) runs an orchestrator plus specialist agents over a finished report and attaches an `AIAssessment` to it. Agents only *read* the report, through paged, size-capped tools whose every result is wrapped in escaped `<untrusted_scan_data>` delimiters; there are no tools with side effects and no filesystem, network or shell access. A shared cost guard enforces `--max-cost` (default $1.00).
 
-**Providers** (`ai/providers.py`): `anthropic`, `openai`, `google`, `groq`, `mistral` and `openrouter`, each with `cheap` / `balanced` / `quality` profiles mapped to concrete models with per-MTok prices for cost estimation; `startup-sbom ai providers` shows what is configured. Auto-detection and fallback chains pick a configured provider when none is named; `--audience technical|executive` and `--format text|json|markdown|pdf` shape the output.
+**Providers** (`ai/providers.py`): `anthropic`, `openai`, `google`, `groq`, `mistral`, `openrouter` and `ollama`, plus the enterprise routes `bedrock`, `azure` and `google-cloud` (below), each with `cheap` / `balanced` / `quality` profiles mapped to concrete models with per-MTok prices for cost estimation; `startup-sbom ai providers` shows what is configured. Auto-detection and fallback chains pick a configured provider when none is named; `--audience technical|executive` and `--format text|json|markdown|pdf` shape the output.
+
+### Enterprise routes: Bedrock, Azure OpenAI, Vertex AI
+
+Three more providers keep prompts inside your own cloud account. They are never picked
+by auto-detection, never used as a fallback for another provider, and never fall back to
+a public provider themselves: choose them with `--provider` (`--ai-provider` on `scan`)
+or `--model`. Credentials come from each cloud SDK's standard chain; nothing is stored.
+
+| Provider (`--provider`, aliases) | Install | Required | Credentials, in the order the SDK tries them | Model id |
+|---|---|---|---|---|
+| `bedrock` (`aws`, `aws-bedrock`) | `startup-sbom[ai-bedrock]` | `AWS_REGION` or `AWS_DEFAULT_REGION` | `AWS_BEARER_TOKEN_BEDROCK` (Bedrock API key); else boto3's chain: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN`, `AWS_PROFILE` (shared config, SSO), `AWS_WEB_IDENTITY_TOKEN_FILE` + `AWS_ROLE_ARN` (EKS/IRSA), ECS task role, EC2 instance role | inference profile, e.g. `bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| `azure` (`azure-openai`) | `startup-sbom[ai]`; `startup-sbom[ai-azure]` for Entra ID | `AZURE_OPENAI_ENDPOINT` (`https://<resource>.openai.azure.com`) | `AZURE_OPENAI_API_KEY`; else Microsoft Entra ID via `DefaultAzureCredential` (`AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`, workload or managed identity, `az login`). Optional `OPENAI_API_VERSION` (default `2024-10-21`) | your **deployment** name, e.g. `azure:sec-review-gpt` |
+| `google-cloud` (`vertex`, `vertex-ai`, `google-vertex`) | `startup-sbom[ai]` | `GOOGLE_CLOUD_PROJECT` (or a project in the ADC file); optional `GOOGLE_CLOUD_LOCATION` (default `us-central1`) | Application Default Credentials only: `GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`, workload identity, GCE metadata. `GOOGLE_API_KEY` is ignored for this route | `google-cloud:gemini-3.8-flash` |
+
+Default profile models: Bedrock uses the Claude Haiku 4.5 / Sonnet 5 / Opus 5 US
+inference profiles (use `--model` with an `eu.` or `apac.` profile for other regions),
+Azure assumes deployments named after the OpenAI models (`gpt-6-luna`, `gpt-6-sol`),
+Vertex uses the same Gemini models as the `google` provider. Their prices are assumed
+equal to the first-party list prices and marked unverified; `--max-cost` uses them.
+
+### Redaction (`--ai-redact`)
+
+`scan --ai-redact paths|packages|all` (and `ai analyze --redact ...`) masks values on
+this machine before any request is built:
+
+* `paths`: absolute file paths in any text (URLs are kept);
+* `packages`: package names, source package names, package ids/purls and CPEs;
+* `all`: both.
+
+Each value becomes a token such as `pkg#77e0c2a915`, computed with a random key that
+lives only for this run, so the provider cannot reverse it by hashing guesses. Tool
+results, specialist hand-offs and grounding feedback are masked; ids the model sends
+back are unmasked locally before lookups and grounding, and the stored assessment is
+written with the real values. Not masked: vulnerability ids, versions, scores, threat and
+chain ids, service unit names. With `packages` or `all`, the live analyst receives only
+stage titles and numbers, because stage text is produced before the package list exists.
+Web search queries keep the tokens, so masked values never reach the search engine.
 
 **Web search** (`ai/websearch.py`): an optional DuckDuckGo tool (pydantic-ai's `duckduckgo_search_tool`) for context lookups — never enabled for offline scans, degrading gracefully when the dependency is missing, with results sanitised and fenced like scan data (`--web-search/--no-web-search`).
 

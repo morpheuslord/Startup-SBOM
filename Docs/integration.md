@@ -19,6 +19,7 @@ Optional extras:
 | `startup-sbom[pdf]` | the PDF renderer (Typst) |
 | `startup-sbom[ai]` | AI analysis, MCP server, web search (pydantic-ai, mcp) |
 | `startup-sbom[agents-server]` | A2A/ACP agent serving (fasta2a, uvicorn); implies `ai` |
+| `startup-sbom[sign]` | keyless Sigstore signing of SBOM/VEX files (`scan --sign`, sigstore-python) |
 | `startup-sbom[all]` | everything above |
 
 From source:
@@ -44,7 +45,7 @@ docker run --rm -v "$PWD:/in:ro" -v "$PWD/out:/out" --user "$(id -u):$(id -g)" \
   ghcr.io/morpheuslord/startup-sbom scan docker-archive:/in/image.tar -o /out
 ```
 
-The image runs as an unprivileged user (uid 65532). If the mounted rootfs contains root-only files (`/var/lib/rpm`, `/etc/sudoers.d`, …), add `--user 0` — the scanner still never executes, mounts or writes anything inside the target, and the target should stay mounted read-only. The image does not include bubblewrap, so [chroot mode](chroot-mode.md) is not available in it: `--mode chroot` warns and falls back to static analysis. The Docker socket is **not** needed for `dir:`/`tar:`/`docker-archive:`/`oci-*` targets; do not mount it unless you deliberately want `docker:NAME` acquisition. Persist the vulnerability cache across runs with `-v startup-sbom-cache:/cache`.
+The image runs as an unprivileged user (uid 65532). If the mounted rootfs contains root-only files (`/var/lib/rpm`, `/etc/sudoers.d`, …), add `--user 0` — the scanner still never executes, mounts or writes anything inside the target, and the target should stay mounted read-only. The image does not include bubblewrap, so [chroot mode](chroot-mode.md) is not available in it: `--mode chroot` warns and falls back to static analysis. The Docker socket is **not** needed for `dir:`/`tar:`/`docker-archive:`/`oci-*`/`registry:` targets; do not mount it unless you deliberately want `docker:NAME` acquisition. Persist the vulnerability cache across runs with `-v startup-sbom-cache:/cache`.
 
 ## GitHub Action
 
@@ -62,9 +63,109 @@ steps:
       fail-on: act
 ```
 
-Inputs: `target` (required), `formats` (default `sarif,cyclonedx,json`), `output-dir`, `offline`, `fail-on`, `extra-args` (whitespace-split flags such as `--no-epss --cdx-spec 1.7`), `version` (install a released version from PyPI; empty runs the code at the pinned ref), `python-version`, `upload-sarif` (default `true`), `sarif-category` and `nvd-api-key`. Outputs: `sarif-file`, `sbom-file`, `report-file`, `output-dir` and `exit-code`.
+Inputs: `target` (required), `formats` (default `sarif,cyclonedx,json`), `output-dir`, `offline`, `fail-on`, `extra-args` (whitespace-split flags such as `--no-epss --cdx-spec 1.7`), `version` (install a released version from PyPI; empty runs the code at the pinned ref), `python-version`, `upload-sarif` (default `true`), `sarif-category`, `attest`, `image` and `digest` ([attestations](#signing-and-attesting-sboms)), `nvd-api-key`, `policy` and `exceptions` ([Policy and exceptions](policy.md)), and `baseline-path`, `baseline-artifact`, `fail-on-new`, `pr-comment` and `github-token` ([Diff mode](diff.md): sticky PR comment with what changed since the baseline). Outputs: `sarif-file`, `sbom-file`, `attestation-url`, `report-file`, `output-dir`, `exit-code`, `diff-file` and `diff-exit-code`.
 
 The action installs uv, runs the scanner via `uvx`, writes a job-summary table, and uploads `results.sarif` to **GitHub code scanning** using `github/codeql-action/upload-sarif` (the CodeQL action is only the upload vehicle — no CodeQL analysis runs). Findings then appear as code-scanning alerts under the chosen category. Reports and the SARIF upload are produced *before* the `fail-on` exit code is applied, so artefacts survive a failing gate. Every input reaches the scanner through environment variables as discrete argv entries; nothing is interpolated into shell source.
+
+## Signing and attesting SBOMs
+
+An SBOM or VEX is worth more when it travels with the image and anyone can check who
+made it. There are three ways to get there, depending on where you run.
+
+### GitHub Actions: attestations on the image
+
+Set `attest: true` with the image name and digest you just pushed. After the scan the
+action runs [`actions/attest`](https://github.com/actions/attest) (pinned to the same
+commit as this repository's release workflow) with the CycloneDX SBOM as an SBOM
+attestation and pushes it to the registry next to the image:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write          # Sigstore keyless signing
+  attestations: write      # store the attestation on GitHub
+  artifact-metadata: write # storage record of the pushed attestation
+  packages: write          # push the attestation to ghcr.io
+steps:
+  - uses: docker/login-action@<sha>      # log in to the registry first
+    with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
+  # ... build and push the image, keep its digest ...
+  - uses: morpheuslord/Startup-SBOM@<full-commit-sha>
+    with:
+      target: docker-archive:image.tar
+      formats: sarif,cyclonedx,cdx-vex,json
+      attest: true
+      image: ghcr.io/${{ github.repository }}
+      digest: ${{ steps.push.outputs.digest }}
+```
+
+`attest` needs `cyclonedx` in `formats`, `image` as a name without tag or digest, and
+`digest` as `sha256:<64 hex>`; the action checks this before scanning. The attestation
+is made before the `fail-on` exit code is applied, so an image that fails the gate is
+still attested (the SBOM is a fact about the image either way). The output
+`attestation-url` links to it. Check it with:
+
+```bash
+gh attestation verify oci://ghcr.io/OWNER/APP@sha256:... -R OWNER/REPO \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+### Any CI: cosign and ORAS
+
+`cosign attest` wraps a report in a signed in-toto statement and stores it as an OCI
+attestation of the image (keyless in CI with an OIDC token, or with `--key`):
+
+```bash
+IMAGE=registry.example.com/app@sha256:...
+cosign attest --yes --type cyclonedx --predicate startup-sbom-out/sbom.cdx.json "$IMAGE"
+cosign attest --yes --type openvex   --predicate startup-sbom-out/vex.openvex.json "$IMAGE"
+
+cosign verify-attestation --type cyclonedx "$IMAGE" \
+  --certificate-identity-regexp 'https://gitlab.example.com/group/project//.*' \
+  --certificate-oidc-issuer https://gitlab.example.com
+```
+
+ORAS attaches files as OCI referrers without wrapping them, which suits registries and
+tools that look up SBOMs through the referrers API. Attach the Sigstore bundle from
+`--sign` (below) in the same artifact to keep the signature with the file:
+
+```bash
+oras attach --artifact-type application/vnd.cyclonedx+json "$IMAGE" \
+  startup-sbom-out/sbom.cdx.json:application/vnd.cyclonedx+json \
+  startup-sbom-out/sbom.cdx.json.sigstore.json:application/vnd.dev.sigstore.bundle.v0.3+json
+oras discover "$IMAGE"
+```
+
+### Locally: `--sign`
+
+`startup-sbom scan --sign` signs each SBOM and VEX file it writes (`cyclonedx`, `spdx`,
+`spdx3`, `openvex`, `cdx-vex`, `csaf-vex`) with a keyless Sigstore signature and writes the bundle next to
+it as `<file>.sigstore.json`. It needs the optional extra (`pip install
+'startup-sbom[sign]'`, built on sigstore-python) and an OIDC identity, taken in this
+order: the `SIGSTORE_ID_TOKEN` environment variable, the CI's ambient credential
+(GitHub Actions with `id-token: write`, GitLab ID tokens, ...), or the browser sign-in
+when running on a terminal. It refuses `--offline`, `-o -` and scans without an SBOM or
+VEX format before the scan starts. Verify with either tool:
+
+```bash
+sigstore verify identity startup-sbom-out/sbom.cdx.json \
+  --cert-identity you@example.com --cert-oidc-issuer https://github.com/login/oauth
+cosign verify-blob startup-sbom-out/sbom.cdx.json \
+  --bundle startup-sbom-out/sbom.cdx.json.sigstore.json \
+  --certificate-identity you@example.com \
+  --certificate-oidc-issuer https://github.com/login/oauth
+```
+
+Signing contacts Sigstore's public-good instance and records your identity in its
+public transparency log; see [SECURITY.md](https://github.com/morpheuslord/Startup-SBOM/blob/main/SECURITY.md) item 6.
+
+## Other CI systems and platforms
+
+- [CI templates](ci-templates.md) for GitLab CI, Jenkins and Azure DevOps.
+- [Dependency-Track](dependency-track.md): upload the SBOM and VEX with
+  `startup-sbom upload dtrack`.
+- [DefectDojo](defectdojo.md): import `-f defectdojo` findings.
+- [SIEM / OCSF](siem-ocsf.md): stream `-f ocsf` events into a SIEM or a security lake.
 
 ## pre-commit
 
@@ -125,4 +226,4 @@ The exit-code policy is available programmatically as `startup_sbom.cli.policy_v
 startup-sbom schema > report.schema.json
 ```
 
-prints the JSON Schema of the native report (`Report`, versioned via `metadata.schema_version`, currently `2.2`). The models forbid unknown fields, so any `report.json` produced by the tool validates against the schema of its version — use it to pin consumers, generate typed clients, or validate archived reports. See [Architecture](architecture.md) for the model itself and [Outputs](outputs.md) for the native format.
+prints the JSON Schema of the native report (`Report`, versioned via `metadata.schema_version`, currently `2.3`). The models forbid unknown fields, so any `report.json` produced by the tool validates against the schema of its version — use it to pin consumers, generate typed clients, or validate archived reports. See [Architecture](architecture.md) for the model itself and [Outputs](outputs.md) for the native format.

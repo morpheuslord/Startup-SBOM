@@ -1,0 +1,44 @@
+# Startup-SBOM scan job for GitLab CI.
+#
+# Include it from your .gitlab-ci.yml (copy the file into your repository, or
+# include it by URL from a pinned commit) and point SSBOM_TARGET at an image
+# archive an earlier job produced, for example with `docker save -o image.tar`:
+#
+#   include:
+#     - local: ci/startup-sbom.gitlab-ci.yml
+#   startup-sbom:
+#     needs: [build-image]
+#     variables:
+#       SSBOM_TARGET: docker-archive:image.tar
+#
+# The job runs the published container image, keeps every report as an artifact
+# (also when the gate fails), feeds the CycloneDX SBOM to GitLab's dependency list
+# and fails the pipeline when a finding reaches SSBOM_FAIL_ON.
+
+variables:
+  SSBOM_IMAGE: ghcr.io/morpheuslord/startup-sbom:2.1.0  # pin by digest in production
+  SSBOM_TARGET: docker-archive:image.tar
+  SSBOM_FAIL_ON: high      # none | low | medium | high | critical | attend | act
+  SSBOM_OUTPUT: startup-sbom-out
+  SSBOM_EXTRA_ARGS: ""     # e.g. "--offline" with a cache, or "--no-epss"
+
+startup-sbom:
+  stage: test
+  image:
+    name: $SSBOM_IMAGE
+    entrypoint: [""]       # the image's entrypoint is the CLI itself
+  variables:
+    STARTUP_SBOM_CACHE_DIR: $CI_PROJECT_DIR/.startup-sbom-cache
+  cache:
+    key: startup-sbom-intel
+    paths: [.startup-sbom-cache/]
+  script:
+    # SSBOM_EXTRA_ARGS is split on whitespace on purpose: it carries extra flags.
+    - startup-sbom scan "$SSBOM_TARGET" -f sarif -f cyclonedx -f json -f defectdojo --fail-on "$SSBOM_FAIL_ON" -o "$SSBOM_OUTPUT" $SSBOM_EXTRA_ARGS
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - $SSBOM_OUTPUT/
+    reports:
+      cyclonedx: $SSBOM_OUTPUT/sbom.cdx.json

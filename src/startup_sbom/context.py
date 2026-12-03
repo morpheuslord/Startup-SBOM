@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from startup_sbom.models import ContainerInfo, OSInfo
+from startup_sbom.net import TlsTrust
 from startup_sbom.rootfs import RootFS
 
 log = logging.getLogger("startup_sbom")
@@ -24,9 +28,14 @@ class ScanOptions:
     epss: bool = True
     kev: bool = True
     derivative_fallback: bool = True  # rolling Debian derivatives -> Debian testing advisories
+    vex_files: tuple[Path, ...] = ()  # operator VEX documents (OpenVEX, CycloneDX, CSAF)
+    #: Vendor VEX feeds (Red Hat, SUSE): ``None`` applies them when the distro matches.
+    vendor_vex: bool | None = None
     eol: bool = True
     cache_dir: Path | None = None
     http_timeout: float = 30.0
+    #: CA trust for HTTPS (``--ca-bundle`` / ``--system-trust``); ``None`` reads the env.
+    tls: TlsTrust | None = None
     # analysis depth
     language_packages: bool = True
     link_analysis: bool = True
@@ -50,6 +59,32 @@ class ScanOptions:
     intel_max_articles: int = 4
     intel_budget: float = 120.0
     intel_articles: bool = True
+    #: Reuse the inventory of an earlier scan of the same content (see ``resultcache``).
+    result_cache: bool = False
+
+    #: Options that change what the inventory stages read from the target.  Every
+    #: other option only affects matching and later stages, which a rematch re-runs.
+    INVENTORY_OPTIONS: ClassVar[tuple[str, ...]] = (
+        "language_packages",
+        "link_analysis",
+        "integrity_check",
+        "max_link_depth",
+        "mode",
+        "platform",
+        "boot_timing_file",
+    )
+
+    def inventory_key(self) -> str:
+        """Hash of the inventory options; the boot-timing file counts by its content."""
+        values: dict[str, object] = {n: getattr(self, n) for n in self.INVENTORY_OPTIONS}
+        if self.boot_timing_file is not None:
+            try:
+                data = self.boot_timing_file.read_bytes()
+            except OSError as exc:
+                data = f"unreadable: {exc.strerror}".encode()
+            values["boot_timing_file"] = hashlib.sha256(data).hexdigest()
+        blob = json.dumps(values, sort_keys=True, default=str).encode()
+        return hashlib.sha256(blob).hexdigest()
 
 
 @dataclass(slots=True)
@@ -65,6 +100,8 @@ class ScanContext:
     vuln_sources_used: set[str] = field(default_factory=set)
     """Vulnerability sources that were actually consulted for this target (an enabled
     source with no applicable packages, e.g. ``arch`` on a Debian system, is absent)."""
+    vex_sources: list[str] = field(default_factory=list)
+    """VEX documents and vendor feeds consulted (``user:<format>:<file>``, ``vendor:<key>``)."""
     on_warning: Callable[[str], None] | None = field(default=None, repr=False)
     """Live-display hook called with every warning (set by the pipeline)."""
 
