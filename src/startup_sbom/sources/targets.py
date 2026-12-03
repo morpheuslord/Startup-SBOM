@@ -18,6 +18,7 @@ of silently pulling from a registry.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -49,6 +50,8 @@ HOST = "host"
 ARCHIVE = "archive"  # file whose kind is sniffed on open
 
 PATH_SCHEMES = frozenset({DIR, ROOTFS_TAR, DOCKER_ARCHIVE, OCI_DIR, OCI_ARCHIVE, ARCHIVE})
+#: Schemes whose target may be a single archive file.
+FILE_SCHEMES = frozenset({ROOTFS_TAR, DOCKER_ARCHIVE, OCI_ARCHIVE, ARCHIVE})
 SCHEME_ALIASES = {"file": ROOTFS_TAR, "rootfs": ROOTFS_TAR}
 SCHEMES = frozenset({*PATH_SCHEMES, HOST, *ENGINE_SCHEMES})
 
@@ -65,6 +68,26 @@ class TargetSpec:
     def __str__(self) -> str:
         return f"{self.scheme}:{self.reference}"
 
+    @property
+    def label(self) -> str:
+        """How reports name this target (an auto-detected archive keeps its bare path)."""
+        return self.reference if self.scheme == ARCHIVE else str(self)
+
+    def content_digest(self) -> str | None:
+        """``sha256:<hex>`` of an archive file, computed without opening it as a target.
+
+        ``None`` for everything else: directories, the host and containers can change
+        under the same name, and image layouts or engine images are identified by
+        their manifest digest once acquired (:attr:`AcquiredTarget.image_digest`).
+        """
+        if self.scheme not in FILE_SCHEMES or not os.path.isfile(self.reference):
+            return None
+        try:
+            with open(self.reference, "rb") as fh:
+                return "sha256:" + hashlib.file_digest(fh, "sha256").hexdigest()
+        except OSError as exc:
+            raise TargetError(f"cannot read {self.reference}: {exc.strerror or exc}") from exc
+
 
 @dataclass(slots=True)
 class AcquiredTarget:
@@ -76,6 +99,16 @@ class AcquiredTarget:
     live_host: bool = False
     warnings: list[str] = field(default_factory=list)
     _workspace: Workspace | None = field(default=None, repr=False)
+
+    @property
+    def image_digest(self) -> str | None:
+        """Manifest (or config) digest when the target is an image, else ``None``.
+
+        A running container's filesystem differs from its image, so it has none.
+        """
+        if self.container is None or self.container.kind != "image":
+            return None
+        return self.target.digest
 
     def close(self) -> None:
         """Release the filesystem and delete the scan workspace (idempotent)."""
@@ -214,7 +247,7 @@ def open_target(
     """
     ts = validate_spec(spec) if isinstance(spec, TargetSpec) else parse_target(spec)
     plat = Platform.parse(platform) if platform else None
-    reference = ts.reference if ts.scheme == ARCHIVE else str(ts)
+    reference = ts.label
     if ts.scheme == HOST:
         fs = open_host()
         return AcquiredTarget(fs, TargetInfo(kind=HOST, reference="/"), None, live_host=True)

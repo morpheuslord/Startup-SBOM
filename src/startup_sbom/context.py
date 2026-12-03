@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from startup_sbom.models import ContainerInfo, OSInfo
 from startup_sbom.rootfs import RootFS
@@ -50,6 +53,32 @@ class ScanOptions:
     intel_max_articles: int = 4
     intel_budget: float = 120.0
     intel_articles: bool = True
+    #: Reuse the inventory of an earlier scan of the same content (see ``resultcache``).
+    result_cache: bool = False
+
+    #: Options that change what the inventory stages read from the target.  Every
+    #: other option only affects matching and later stages, which a rematch re-runs.
+    INVENTORY_OPTIONS: ClassVar[tuple[str, ...]] = (
+        "language_packages",
+        "link_analysis",
+        "integrity_check",
+        "max_link_depth",
+        "mode",
+        "platform",
+        "boot_timing_file",
+    )
+
+    def inventory_key(self) -> str:
+        """Hash of the inventory options; the boot-timing file counts by its content."""
+        values: dict[str, object] = {n: getattr(self, n) for n in self.INVENTORY_OPTIONS}
+        if self.boot_timing_file is not None:
+            try:
+                data = self.boot_timing_file.read_bytes()
+            except OSError as exc:
+                data = f"unreadable: {exc.strerror}".encode()
+            values["boot_timing_file"] = hashlib.sha256(data).hexdigest()
+        blob = json.dumps(values, sort_keys=True, default=str).encode()
+        return hashlib.sha256(blob).hexdigest()
 
 
 @dataclass(slots=True)

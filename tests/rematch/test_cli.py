@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from fsbuilder import Spec, build_dir
+from fsbuilder import Spec, build_dir, build_tar
 from rematch.images import DEBIAN, comparable
 from startup_sbom.cli import EXIT_OK, EXIT_POLICY, EXIT_USAGE, app, main
 from startup_sbom.report.native import load_report
@@ -147,6 +147,21 @@ def test_rematch_rejects_bad_options(scanned: Path) -> None:
     assert runner.invoke(app, ["rematch", str(scanned), "--sources", "bogus"]).exit_code == 2
     one_format = runner.invoke(app, ["rematch", str(scanned), "-o", "-"])
     assert one_format.exit_code == 2
+
+
+def test_scan_result_cache_flag(tmp_path: Path, private_cache: Path) -> None:
+    tar = build_tar(tmp_path / "img.tar", DEBIAN)
+    args = ["scan", f"tar:{tar}", "--offline", "-q", "--result-cache", "-f", "json"]
+    first = runner.invoke(app, [*args, "-o", str(tmp_path / "a")])
+    assert first.exit_code == EXIT_OK, first.output
+    assert list((private_cache / "results").glob("*/*.json"))
+    second = runner.invoke(app, [*args, "-o", str(tmp_path / "b")])
+    assert second.exit_code == EXIT_OK, second.output
+    a = load_report(tmp_path / "a" / "report.json")
+    b = load_report(tmp_path / "b" / "report.json")
+    assert b.inventory is not None
+    assert b.inventory.scan_id == a.metadata.scan_id
+    assert comparable(a) == comparable(b)
 
 
 def test_schema_documents_the_inventory() -> None:

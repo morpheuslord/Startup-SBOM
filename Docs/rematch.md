@@ -3,10 +3,13 @@
 New CVEs are published every day, but the images you run change far less often. Reading
 an image again just to check it against today's advisories wastes most of the scan.
 Startup-SBOM splits the work so you don't have to:
-`startup-sbom rematch REPORT.json` re-checks a stored report against current
-vulnerability data without the image.
 
-It re-runs vulnerability matching, EPSS/KEV enrichment, the end-of-life check,
+* `startup-sbom rematch REPORT.json` re-checks a stored report against current
+  vulnerability data without the image.
+* `startup-sbom scan --result-cache` does the same on its own when it sees an archive or
+  image it has already inventoried.
+
+Both re-run vulnerability matching, EPSS/KEV enrichment, the end-of-life check,
 supply-chain blast radius, threat reversal with SSVC, intel prefetch (if asked) and
 attack chains. They skip everything that reads the target: OS identification, package
 databases, services, executables and libraries, language packages and repository
@@ -46,14 +49,47 @@ no inventory; scan those images once more.
 inventory taken by another version works but adds a warning; scan the image again to
 pick up the improvements.
 
+## `scan --result-cache`
+
+```bash
+startup-sbom scan oci-archive:app.tar --result-cache -f sarif -o out/
+```
+
+The first scan of an image runs in full and stores its native report. Later scans of the
+same content, with the same tool version and the same *inventory* options, load that
+report and rematch it. Matching options are not part of the key: a cached inventory is
+always matched with the options and vulnerability data of the current run.
+
+| Target | Identified by | What a cache hit skips |
+|---|---|---|
+| `tar:`, `oci-archive:`, `docker-archive:` file, auto-detected archive | SHA-256 of the file | opening the archive and every inventory stage |
+| `oci-dir:`, `docker-archive:` directory, `docker-image:` and other engine images | image manifest digest (config digest when there is no manifest) | every inventory stage; the image is still opened or exported to learn its digest |
+| `dir:`, `host:`, running containers | not cached: their content can change under the same name | nothing |
+
+The inventory options are `--no-language-packages`, `--no-link-analysis`,
+`--integrity`, `--mode`, `--platform` and the content of the `--boot-timing` file.
+Changing any of them is a cache miss. The target scheme is part of the key too, since
+one file reads differently as `tar:` and as `docker-archive:`.
+
+A scan whose inventory stages did not all complete is not stored, so a transient failure
+never sticks. Failures in matching stages do not matter: they are re-run next time.
+
+**Where the cache lives.** Under `results/` in the cache directory
+(`STARTUP_SBOM_CACHE_DIR`, by default the per-user cache directory, for example
+`~/.cache/startup-sbom/results/`). Entries are owner-only files, one per key, pruned after
+30 days without use or when there are more than 512. Delete the directory to clear it.
+Anyone who can write to it can plant an inventory, so keep it private; see
+[SECURITY.md](https://github.com/morpheuslord/Startup-SBOM/blob/main/SECURITY.md).
+
 ## Library use
 
 ```python
 from startup_sbom.context import ScanOptions
-from startup_sbom.pipeline import rematch
+from startup_sbom.pipeline import rematch, scan
 from startup_sbom.report.native import load_report
 
 fresh = rematch(load_report("inventory/report.json"), ScanOptions(offline=True))
+cached = scan("oci-archive:app.tar", ScanOptions(result_cache=True))
 ```
 
 `rematch()` never modifies the report it is given and never touches the target: its

@@ -5,7 +5,7 @@ services, binaries, language packages, supply-chain provenance) and records what
 the rest needs in ``report.inventory``.  The *assessment* half (vulnerability
 matching, EOL, supply-chain reach, threats, intel, chains, explanations) reads only
 the report.  :func:`rematch` runs the assessment half again on a stored report,
-without the target.
+and :func:`scan` does so itself when the result cache already holds the target.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from startup_sbom.pkgdb.base import PackageRecord
 from startup_sbom.pkgdb.ownership import FileOwnerIndex
 
 if TYPE_CHECKING:
+    from startup_sbom.resultcache import ResultCache
     from startup_sbom.sources import AcquiredTarget
     from startup_sbom.supplychain.graph import RunningSet
 
@@ -204,19 +205,45 @@ def scan(
     instead of being recorded as warnings.  Setting ``cancel`` stops the scan at
     the next stage boundary with :class:`~startup_sbom.errors.ScanCancelledError`.
     ``activity`` receives raw operations, stage digests and warnings as they happen.
+
+    With ``options.result_cache``, an archive or image already scanned by this tool
+    version with the same inventory options is not analysed again: its stored
+    inventory is re-matched instead (see :mod:`startup_sbom.resultcache`).
     """
-    from startup_sbom.sources import open_target
+    from startup_sbom.sources import open_target, parse_target
 
     options = options or ScanOptions()
     started = datetime.now(UTC)
-    with (
-        _client(http, options) as client,
-        open_target(target, platform=options.platform) as acquired,
-    ):
-        report, _ = _scan_acquired(
-            acquired, options, client, started, progress, strict, cancel, activity
+    spec = parse_target(target)
+    cache = _result_cache(options)
+    key = cache.key(spec.scheme, spec.content_digest(), options) if cache else None
+    stored = cache.load(key) if cache and key else None
+    if stored is not None:
+        stored.metadata.target.reference = spec.label
+    with _client(http, options) as client:
+        if stored is None:
+            with open_target(spec, platform=options.platform) as acquired:
+                if cache is not None and key is None:
+                    key = cache.key(acquired.target.kind, acquired.image_digest, options)
+                    stored = cache.load(key) if key else None
+                if stored is None:
+                    report, complete = _scan_acquired(
+                        acquired, options, client, started, progress, strict, cancel, activity
+                    )
+                    if cache is not None and key is not None and complete:
+                        cache.store(key, report)
+                    return report
+                stored.metadata.target = acquired.target
+        log.info("result cache hit: re-matching the inventory of %s", _inventory_id(stored))
+        return rematch(
+            stored,
+            options,
+            http=client,
+            progress=progress,
+            strict=strict,
+            cancel=cancel,
+            activity=activity,
         )
-    return report
 
 
 def rematch(
@@ -272,6 +299,18 @@ def rematch(
         _assess(fresh, ctx, client, stages, None)
     fresh.metadata.finished = datetime.now(UTC)
     return fresh
+
+
+def _result_cache(options: ScanOptions) -> ResultCache | None:
+    if not options.result_cache:
+        return None
+    from startup_sbom.resultcache import ResultCache
+
+    return ResultCache.under(options.cache_dir)
+
+
+def _inventory_id(report: Report) -> str:
+    return report.inventory.scan_id if report.inventory is not None else "?"
 
 
 def _from_inventory(report: Report, stored: Inventory) -> Report:

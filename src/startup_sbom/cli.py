@@ -254,6 +254,16 @@ def scan(
             help="Let confidentiality-only (I:N/A:N) flaws count as code execution.",
         ),
     ] = False,
+    result_cache: Annotated[
+        bool,
+        typer.Option(
+            "--result-cache",
+            help=(
+                "Reuse the stored inventory of an archive or image scanned before (same "
+                "content, tool version and inventory options) and only re-run matching."
+            ),
+        ),
+    ] = False,
     fail_on: Annotated[
         FailOn, typer.Option("--fail-on", help="Exit 1 when findings reach this level.")
     ] = FailOn.none,
@@ -289,6 +299,7 @@ def scan(
         intel_articles=not no_intel_articles,
         mode=mode.value,
         cvss_impact_gate=not no_cvss_impact_gate,
+        result_cache=result_cache,
     )
     err = Console(stderr=True)
     if quiet or live is False:

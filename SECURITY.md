@@ -45,7 +45,12 @@ The scanned target (directory, archive, image or container) is **untrusted input
    comes only from a file you supply with `--boot-timing` (or the live host in `host:`
    mode). Execution in the opt-in chroot mode is covered by item 10.
 2. **Never writes to the target.** Reports are written atomically, only into the output
-   directory you choose with `-o/--output`.
+   directory you choose with `-o/--output`. Besides that the tool writes only below its
+   cache directory (`STARTUP_SBOM_CACHE_DIR`, by default the per-user cache such as
+   `~/.cache/startup-sbom`): `http/` (cached feed and advisory responses), `intel/`
+   (prefetched intelligence) and, only with `scan --result-cache`, `results/` (native
+   reports of earlier scans of archives and images, owner-only files in owner-only
+   directories, pruned after 30 days unused or beyond 512 entries).
 3. **Root-confined reads.** Every target path is resolved component by component inside
    the target root: absolute and relative symlinks are re-rooted at the image root,
    symlink chains have a hop budget, files are opened with `O_NOFOLLOW | O_NONBLOCK`,
@@ -127,6 +132,10 @@ The scanned target (directory, archive, image or container) is **untrusted input
   scan them in a disposable VM.
 - **The `--journal` file** is created owner-only (0600) with sanitised messages, but it
   describes the scanned system in report-level detail: store it privately.
+- **The cache directory is trusted.** Whoever can write to it can plant vulnerability
+  data, or (with `--result-cache`) a stored inventory that a later scan of the same image
+  re-uses instead of reading the image. Stored reports are validated against the schema
+  and size-capped before use, but keep the cache directory private to the scanning user.
 
 - **`host:` mode** reads the running system you invoke it on, with your privileges.
   That is by design; run it as an unprivileged user when possible.

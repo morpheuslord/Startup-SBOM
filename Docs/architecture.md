@@ -21,7 +21,7 @@ Startup-SBOM is a pipeline of isolated analysis stages that all read the target 
 13. **Mapping chained attacks** — `threat.build_attack_chains()`.
 14. **Explaining results** — `explain.explain_report()` fills evidence, derivations, exact score decompositions, SSVC traces and the global risk explanation.
 
-Stages 1–7 are the **inventory** half: the only ones that read the target. Between the two halves the pipeline writes `report.inventory` (the warnings and limitations raised so far, plus the supply-chain facts above). Stages 8–14 are the **assessment** half and read only the report, so `pipeline.rematch()` can run them again on a stored report without the target. See [Rematch and Result Cache](rematch.md).
+Stages 1–7 are the **inventory** half: the only ones that read the target. Between the two halves the pipeline writes `report.inventory` (the warnings and limitations raised so far, plus the supply-chain facts above). Stages 8–14 are the **assessment** half and read only the report, so `pipeline.rematch()` can run them again on a stored report without the target, and `scan()` with `ScanOptions(result_cache=True)` does that by itself for an archive or image it has already inventoried. See [Rematch and Result Cache](rematch.md).
 
 A finalisation pass sorts every list canonically (so output is independent of analysis order) and computes the summary counters.
 

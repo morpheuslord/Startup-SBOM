@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import threading
 from collections.abc import Callable
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -385,3 +386,44 @@ def test_running_set_replays_recorded_paths_and_owners(tmp_path: Path) -> None:
     stored = SupplyChainInventory.model_validate_json(inventory.model_dump_json())
     detached = ScanContext(fs=DetachedRootFS(), options=ScanOptions(offline=True))
     assert assess(report, stored, detached) == live
+
+
+def test_every_scan_option_is_classified() -> None:
+    """A new option must be placed: inventory (part of the cache key) or matching."""
+    matching_or_runtime = {
+        "offline",
+        "vuln_sources",
+        "nvd_api_key",
+        "epss",
+        "kev",
+        "derivative_fallback",
+        "eol",
+        "cache_dir",
+        "http_timeout",
+        "vex_not_affected_unreachable",
+        "cvss_impact_gate",
+        "max_chains",
+        "prefetch_intel",
+        "intel_max_cves",
+        "intel_max_articles",
+        "intel_budget",
+        "intel_articles",
+        "result_cache",
+    }
+    names = {f.name for f in fields(ScanOptions)}
+    assert names == matching_or_runtime | set(ScanOptions.INVENTORY_OPTIONS)
+    assert not matching_or_runtime & set(ScanOptions.INVENTORY_OPTIONS)
+
+
+def test_inventory_key_tracks_inventory_options_only(tmp_path: Path) -> None:
+    base = ScanOptions()
+    assert base.inventory_key() == ScanOptions(offline=True, vuln_sources=()).inventory_key()
+    assert base.inventory_key() != ScanOptions(language_packages=False).inventory_key()
+    assert base.inventory_key() != ScanOptions(platform="linux/arm64").inventory_key()
+    timing = tmp_path / "blame.txt"
+    timing.write_text("1.000s ssh.service\n")
+    first = ScanOptions(boot_timing_file=timing).inventory_key()
+    timing.write_text("2.000s ssh.service\n")
+    assert ScanOptions(boot_timing_file=timing).inventory_key() != first
+    timing.unlink()
+    assert ScanOptions(boot_timing_file=timing).inventory_key() not in (first, base.inventory_key())
