@@ -44,10 +44,13 @@ The human-readable reports carry two items that come from the threat model and t
 
 ## Native report schema 2.3
 
-`metadata.schema_version` is `2.3`. Compared with 2.2 it adds:
+`metadata.schema_version` is `2.3`. Every field below is optional and additive; 2.2 reports still load.
 
 | Field | Meaning |
 |---|---|
+| `identity` | Identity hints for joining the report to cloud or registry inventory, or `null` when the target gave none: `cloud_provider`, `instance_id`, `account_id`, `region`, `availability_zone`, `cloud_image_id`, `image_id`, `image_version`, `image_digest`, `image_reference`, `cloud_agents`, `credential_files` (presence only, never read) and `evidence` (in-image paths). Read from cloud-init state under `/var/lib/cloud`, `/run/cloud-init/instance-data.json` on live nodes, `/etc/image-id`, `IMAGE_ID` in os-release, `/etc/cloud/build.info`, and the image digest of container and image targets. |
+| `attack_chains[].terminal_privilege` | `user`, `root`, `container_escape` or `host`: the strongest privilege the chain passes through. `null` only in older reports. |
+| goal `cloud_credentials`, rule `R13` | New chains that continue from root to the machine's cloud credentials ([Attack chains](vulnerabilities-and-threats.md#attack-chains)). |
 | `packages[].loaded_by` | `host:` only: who has the package's code mapped right now (service id, unit, or `process:<name>`); see [Runtime Evidence](runtime-evidence.md) |
 | `packages[].evidence` | evidence ids about the package (the `loaded_in_memory` entry) |
 | `evidence[].kind` value `loaded_in_memory` | a mapping seen in `/proc/<pid>/maps` of the live host |
@@ -56,6 +59,8 @@ The human-readable reports carry two items that come from the threat model and t
 | `explanations.fixes[].services` | the service ids a hardening fix changes |
 | `explanations.fixes[].directives` | the systemd `[Service]` lines that implement a hardening fix (e.g. `NoNewPrivileges=yes`) |
 | `explanations.fixes[].version` | for upgrade fixes, the smallest version that fixes every threat it resolves |
+
+The exchange contract built on these fields is in [cloudg exchange](design/cloudg-exchange.md). Instance and account ids are identifiers, not secrets, but treat reports from cloud hosts as inventory data when sharing them.
 
 ## Native report schema 2.2
 

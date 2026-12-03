@@ -220,6 +220,7 @@ def _run(
     from startup_sbom import binaries, distro, initsys, langpkgs, pkgdb, threat, vulns
     from startup_sbom import digest as dg
     from startup_sbom import supplychain as sc
+    from startup_sbom.identity import IdentityReader
 
     opts = ctx.options
     coverage: Coverage = report.metadata.coverage
@@ -234,6 +235,7 @@ def _run(
     with stages.stage("Identifying operating system"):
         ctx.os = distro.identify(ctx.fs)
         report.os = ctx.os
+        report.identity = IdentityReader(ctx.fs, report.metadata.target, report.container).read()
         coverage.vulnerability_ecosystems = list(ctx.os.vuln_ecosystems)
         if not opts.derivative_fallback:
             fallback = distro.derivative_fallback_ecosystem(ctx.os)

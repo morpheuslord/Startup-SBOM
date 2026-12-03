@@ -1,0 +1,121 @@
+{{- if .Values.daemonset.enabled }}
+{{- $d := .Values.daemonset }}
+{{- if and $d.runningContainers.enabled $d.recursiveReadOnly }}
+{{- fail "daemonset.runningContainers needs HostToContainer propagation, which Kubernetes does not allow with recursiveReadOnly; set daemonset.recursiveReadOnly to \"\"" }}
+{{- end }}
+{{- if not (has $d.recursiveReadOnly (list "" "IfPossible" "Enabled")) }}
+{{- fail "daemonset.recursiveReadOnly must be IfPossible, Enabled or \"\"" }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "startup-sbom.fullname" . }}-node
+  labels:
+    {{- include "startup-sbom.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node-scan
+spec:
+  selector:
+    matchLabels:
+      {{- include "startup-sbom.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: node-scan
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "startup-sbom.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: node-scan
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "startup-sbom.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # No hostPID, hostNetwork or hostIPC: the scan only reads files.
+      hostPID: false
+      hostNetwork: false
+      hostIPC: false
+      {{- with $d.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "startup-sbom.podSecurityContext" . | nindent 8 }}
+      {{- if .Values.intel.bundle.enabled }}
+      initContainers:
+        {{- with include "startup-sbom.bundleInit" . | trim }}{{ . | nindent 8 }}{{- end }}
+      {{- end }}
+      containers:
+        - name: scan
+          image: {{ include "startup-sbom.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "/scripts/scan.sh", "node", "--"]
+          args:
+            {{- include "startup-sbom.scanArgs" . | trim | nindent 12 }}
+            {{- if $d.offline }}
+            - "--offline"
+            {{- end }}
+          env:
+            {{- include "startup-sbom.scanEnv" . | nindent 12 }}
+            - name: HOST_ROOT
+              value: /host
+            - name: INTERVAL
+              value: {{ $d.interval | quote }}
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            {{- if $d.runningContainers.enabled }}
+            - name: TASK_DIR
+              value: {{ $d.runningContainers.taskDir | quote }}
+            {{- end }}
+          securityContext:
+            {{- include "startup-sbom.containerSecurityContext" . | nindent 12 }}
+            {{- if $d.runAsRoot }}
+            # uid 0 owns most root-only files on the node, so it can read them without
+            # any capability. All capabilities stay dropped.
+            runAsNonRoot: false
+            runAsUser: 0
+            {{- end }}
+          resources:
+            {{- toYaml $d.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "startup-sbom.scanMounts" . | nindent 12 }}
+            - name: host-root
+              mountPath: /host
+              readOnly: true
+              {{- if $d.runningContainers.enabled }}
+              # New container root filesystems are mounted after this pod starts.
+              mountPropagation: HostToContainer
+              {{- else if $d.recursiveReadOnly }}
+              recursiveReadOnly: {{ $d.recursiveReadOnly }}
+              {{- end }}
+        {{- with include "startup-sbom.uploaders" (dict "root" . "mode" "loop" "s3Source" "nodes/${NODE_NAME}") | trim }}{{ . | nindent 8 }}{{- end }}
+      volumes:
+        {{- include "startup-sbom.volumes" . | nindent 8 }}
+        - name: host-root
+          hostPath:
+            path: {{ $d.hostRoot | quote }}
+            type: Directory
+      {{- with $d.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

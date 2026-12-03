@@ -1,0 +1,114 @@
+{{- if .Values.cronjob.enabled }}
+{{- $c := .Values.cronjob }}
+{{- $uploader := include "startup-sbom.hasUploader" . }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "startup-sbom.fullname" . }}-images
+  labels:
+    {{- include "startup-sbom.labels" . | nindent 4 }}
+    app.kubernetes.io/component: image-scan
+spec:
+  schedule: {{ $c.schedule | quote }}
+  {{- with $c.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ $c.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ $c.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $c.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $c.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ $c.backoffLimit }}
+      activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "startup-sbom.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: image-scan
+            {{- with .Values.podLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            checksum/scripts: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+            {{- with .Values.podAnnotations }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "startup-sbom.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "startup-sbom.podSecurityContext" . | nindent 12 }}
+          {{- if or $uploader .Values.intel.bundle.enabled }}
+          initContainers:
+            {{- with include "startup-sbom.bundleInit" . | trim }}{{ . | nindent 12 }}{{- end }}
+            {{- if $uploader }}
+            {{- include "startup-sbom.cronScanContainer" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          containers:
+            {{- if $uploader }}
+            {{- with include "startup-sbom.uploaders" (dict "root" . "mode" "once" "s3Source" "images") | trim }}{{ . | nindent 12 }}{{- end }}
+            {{- else }}
+            {{- include "startup-sbom.cronScanContainer" . | nindent 12 }}
+            {{- end }}
+          volumes:
+            {{- include "startup-sbom.volumes" . | nindent 12 }}
+            {{- with $c.dockerConfigSecret }}
+            - name: docker-config
+              secret:
+                secretName: {{ . }}
+                items:
+                  - key: .dockerconfigjson
+                    path: config.json
+            {{- end }}
+          {{- with $c.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}
+
+{{/* The image-scan container: an init container when an uploader follows it. */}}
+{{- define "startup-sbom.cronScanContainer" -}}
+{{- $c := .Values.cronjob -}}
+- name: scan
+  image: {{ include "startup-sbom.image" . }}
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  command: ["/bin/sh", "/scripts/scan.sh", "images", "/scripts/targets.txt", "--"]
+  args:
+    {{- include "startup-sbom.scanArgs" . | trim | nindent 4 }}
+    {{- if $c.offline }}
+    - "--offline"
+    {{- end }}
+    {{- with $c.platform }}
+    - "--platform"
+    - {{ . | quote }}
+    {{- end }}
+  env:
+    {{- include "startup-sbom.scanEnv" . | nindent 4 }}
+  securityContext:
+    {{- include "startup-sbom.containerSecurityContext" . | nindent 4 }}
+  resources:
+    {{- toYaml $c.resources | nindent 4 }}
+  volumeMounts:
+    {{- include "startup-sbom.scanMounts" . | nindent 4 }}
+    {{- if $c.dockerConfigSecret }}
+    - name: docker-config
+      mountPath: /home/nonroot/.docker
+      readOnly: true
+    {{- end }}
+{{- end }}

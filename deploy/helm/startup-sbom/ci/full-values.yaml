@@ -1,0 +1,32 @@
+# CronJob and DaemonSet with every output and an intel bundle.
+cronjob:
+  images:
+    - ref: ghcr.io/example/app
+      digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+daemonset:
+  enabled: true
+  tolerations:
+    - operator: Exists
+intel:
+  bundle:
+    enabled: true
+    claimName: startup-sbom-intel
+output:
+  pvc:
+    accessModes:
+      - ReadWriteMany
+  s3:
+    enabled: true
+    bucket: example-sbom-reports
+    extraEnv:
+      - name: AWS_REGION
+        value: eu-west-1
+  dependencyTrack:
+    enabled: true
+    url: https://dtrack.example.com
+    apiKeySecret:
+      name: dtrack-api-key
+    caConfigMap: corp-ca
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/startup-sbom-uploader
