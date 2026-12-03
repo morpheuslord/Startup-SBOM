@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import quote
 
 from startup_sbom.models import (
+    AcceptedRisk,
     AttackChain,
     Package,
     Report,
@@ -26,6 +27,7 @@ from startup_sbom.models import (
     Vulnerability,
     VulnStatus,
 )
+from startup_sbom.policy.view import PolicyView
 from startup_sbom.report.markdown import md
 from startup_sbom.report.native import (
     PROJECT_URL,
@@ -193,6 +195,7 @@ def _chain_result(report: Report, chain: AttackChain) -> dict[str, Any]:
         ),
         "properties": {
             "chainId": chain.id,
+            "findingId": chain.id,
             "score": chain.score,
             "likelihood": chain.likelihood,
             "impact": chain.impact,
@@ -217,9 +220,39 @@ def _finding_result(report: Report, f: SupplyChainFinding) -> dict[str, Any]:
     }
 
 
+def _suppression(acc: AcceptedRisk) -> dict[str, Any]:
+    """SARIF suppression for a finding covered by a risk exception."""
+    exc = acc.exception
+    return {
+        "kind": "external",
+        "status": "accepted",
+        "justification": _text(exc.reason, 4000),
+        "properties": {
+            "owner": exc.owner,
+            "approvedBy": exc.approved_by,
+            "ticket": exc.ticket,
+            "expires": exc.expires.isoformat(),
+            "match": exc.match.model_dump(exclude_none=True),
+        },
+    }
+
+
+def _apply_policy(results: list[dict[str, Any]], view: PolicyView) -> None:
+    """Mark accepted results as suppressed and list the policy rules each one matched."""
+    for res in results:
+        fid = res["properties"].get("findingId")
+        if not fid:
+            continue
+        if rules := view.rules(fid):
+            res["properties"]["policyRules"] = rules
+        if (acc := view.accepted(fid)) is not None:
+            res["suppressions"] = [_suppression(acc)]
+
+
 def build_sarif(report: Report, options: RenderOptions) -> dict[str, Any]:
     """Build the SARIF 2.1.0 log as a dict."""
     r = canonical(report)
+    view = PolicyView.of(r)
     pkgs = r.package_by_id()
     by_vuln = threats_by_vuln(r)
     pkg_reach = package_reachability(r)
@@ -255,6 +288,7 @@ def build_sarif(report: Report, options: RenderOptions) -> dict[str, Any]:
                 msg += f". Fixed in {', '.join(v.fixed_versions)}."
             ident = f"{pkg.type.value}/{name}/{pkg.arch or ''}" if pkg else v.package
             props: dict[str, Any] = {
+                "findingId": view.vuln_finding_id(v),
                 "purl": (pkg.purl if pkg else None) or v.package,
                 "installedVersion": v.installed_version,
                 "fixedVersions": v.fixed_versions,
@@ -328,6 +362,13 @@ def build_sarif(report: Report, options: RenderOptions) -> dict[str, Any]:
             }
         )
     results = [res for _key, res in ranked[:MAX_RESULTS]]
+    _apply_policy(results, view)
+    if view.result is not None:
+        level = {"fail": "error", "warn": "warning", "pass": "note"}[view.result.verdict]
+        notifications += [
+            {"level": level, "message": {"text": _text(f"Policy: {reason}")}}
+            for reason in view.result.reasons
+        ]
     used_rules = {res["ruleId"] for res in results}
     rule_list = [rules[k] for k in sorted(rules) if k in used_rules][:MAX_RULES]
     os_label = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{r.os.id}-{r.os.version_id or 'unknown'}")
@@ -355,6 +396,17 @@ def build_sarif(report: Report, options: RenderOptions) -> dict[str, Any]:
             "truncated": len(ranked) > MAX_RESULTS,
         },
     }
+    if view.result is not None:
+        run["properties"]["policy"] = {
+            "verdict": view.result.verdict,
+            "reasons": view.result.reasons,
+            "accepted": len(view.result.accepted),
+            "expired": len(view.result.expired),
+            "rules": [
+                {"id": x.id, "action": x.action, "matched": len(x.matched)}
+                for x in view.result.rules
+            ],
+        }
     return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": [run]}
 
 

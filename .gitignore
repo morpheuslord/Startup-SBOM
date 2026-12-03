@@ -22,6 +22,11 @@ htmlcov/
 *.spdx.json
 *.sarif
 *.openvex.json
+# Hand-made test inputs are not scan outputs.
+!tests/**/fixtures/*.cdx.json
+!tests/**/fixtures/*.spdx.json
+!tests/**/fixtures/*.sarif
+!tests/**/fixtures/*.openvex.json
 service_flowchart*.png
 SVG/
 
@@ -36,3 +41,10 @@ site/
 junit.xml
 .github/codacy/node_modules/
 .codacy/
+
+# Local fuzzing corpora and crash files (fuzz/, see CONTRIBUTING.md)
+/.fuzz/
+/crash-*
+/timeout-*
+/oom-*
+/leak-*

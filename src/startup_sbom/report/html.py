@@ -17,7 +17,8 @@ from collections.abc import Iterable, Sequence
 from html import escape
 from importlib import resources
 
-from startup_sbom.models import Report, Severity, SSVCDecision, Threat
+from startup_sbom.models import Report, RiskException, Severity, SSVCDecision, Threat
+from startup_sbom.policy.view import PolicyView
 from startup_sbom.report.graphs import graph_json
 from startup_sbom.report.native import (
     RenderOptions,
@@ -28,6 +29,7 @@ from startup_sbom.report.native import (
     package_label,
     package_reachability,
     service_reachability,
+    status_label,
     threat_sort_key,
     timestamp,
     trigger_label,
@@ -232,6 +234,94 @@ def _explanations_section(r: Report) -> str:
     return "".join(parts)
 
 
+_VERDICT_BADGE = {"pass": "eol-no", "warn": "ssvc-attend", "fail": "eol-yes"}
+
+
+def _exception_table(items: list[RiskException]) -> str:
+    rows: list[list[Cell]] = [
+        [
+            e(" ".join(f"{k}={v}" for k, v in x.match.model_dump(exclude_none=True).items())),
+            e(x.reason),
+            e(x.owner),
+            e(x.approved_by),
+            e(x.ticket or "-"),
+            e(x.expires.isoformat()),
+        ]
+        for x in items
+    ]
+    return table(["Match", "Reason", "Owner", "Approved by", "Ticket", "Expires"], rows)
+
+
+def _policy_section(r: Report) -> str:
+    """Policy verdict, rule matches, accepted risk and expired/unused exceptions."""
+    p = r.policy
+    if p is None:
+        return ""
+    badge = f'<span class="badge {_VERDICT_BADGE[p.verdict]}">{e(p.verdict.upper())}</span>'
+    parts = [
+        f'<section id="policy"><h2>Policy {badge}</h2>',
+        f'<p class="small">Evaluated {e(p.evaluated_on.isoformat())}.</p>',
+    ]
+    if p.reasons:
+        parts.append('<ul class="plain">' + "".join(f"<li>{e(x)}</li>" for x in p.reasons))
+        parts.append("</ul>")
+    if p.rules:
+        rule_rows: list[list[Cell]] = [
+            [
+                e(x.id),
+                e(x.action),
+                str(len(x.matched)),
+                str(len(x.accepted)),
+                e(x.description or "-"),
+            ]
+            for x in p.rules
+        ]
+        parts.append(table(["Rule", "Action", "Matched", "Accepted", "Description"], rule_rows))
+    parts.append("<h3>Accepted risk</h3>")
+    if p.accepted:
+        parts.append(
+            '<p class="small">Accepted findings are still reported everywhere; they are only '
+            "left out of the CI gate. VEX output does not mark them not_affected.</p>"
+        )
+        acc_rows: list[list[Cell]] = [
+            [
+                e(a.finding),
+                e(a.kind),
+                e(a.vulnerability or "-"),
+                e(a.package or "-"),
+                e(a.exception.reason),
+                e(a.exception.owner),
+                e(a.exception.approved_by),
+                e(a.exception.ticket or "-"),
+                e(a.exception.expires.isoformat()),
+            ]
+            for a in p.accepted
+        ]
+        parts.append(
+            table(
+                [
+                    "Finding",
+                    "Kind",
+                    "Vulnerability",
+                    "Package",
+                    "Reason",
+                    "Owner",
+                    "Approved by",
+                    "Ticket",
+                    "Expires",
+                ],
+                acc_rows,
+            )
+        )
+    else:
+        parts.append("<p>No finding is covered by an exception.</p>")
+    if p.expired:
+        parts.append("<h3>Expired exceptions</h3>" + _exception_table(p.expired))
+    if p.unused:
+        parts.append("<h3>Unused exceptions</h3>" + _exception_table(p.unused))
+    return "".join(parts) + "</section>"
+
+
 def render_html(report: Report, options: RenderOptions) -> str:
     """Render the self-contained HTML report."""
     del options
@@ -254,6 +344,7 @@ def render_html(report: Report, options: RenderOptions) -> str:
     )
     nav = [
         ("summary", "Summary"),
+        *([("policy", "Policy")] if r.policy is not None else []),
         ("threats", "Threats"),
         ("explain", "Explanations"),
         ("graph", "Attack graph"),
@@ -317,6 +408,8 @@ def render_html(report: Report, options: RenderOptions) -> str:
         + table(["Field", "Value"], sys_rows, sortable=False)
         + "</section>"
     )
+
+    body.append(_policy_section(r))
 
     # ------------------------------------------------------------- threats
     trows: list[list[Cell]] = []
@@ -523,6 +616,7 @@ def render_html(report: Report, options: RenderOptions) -> str:
     )
 
     # ------------------------------------------------------------- vulnerabilities
+    view = PolicyView.of(r)
     vrows: list[list[Cell]] = []
     for v in sorted(
         r.vulnerabilities, key=lambda v: (-vuln_severity(v).rank, -(vuln_score(v) or 0), v.id)
@@ -535,7 +629,12 @@ def render_html(report: Report, options: RenderOptions) -> str:
                 ("-", "-1") if score is None else (f"{score:.1f}", f"{score:.2f}"),
                 e(package_label(pkgs.get(v.package), v.package_name)),
                 e(", ".join(v.fixed_versions) or "-"),
-                e(v.status.value),
+                e(status_label(v))
+                + (
+                    ' <span class="badge sev-unknown">accepted risk</span>'
+                    if view.accepted_pair(v.id, v.package)
+                    else ""
+                ),
                 e(vuln_reachability(r, v, pkg_reach=pkg_reach).value.replace("_", " ")),
                 _pct(v.epss),
                 e(v.summary or ""),

@@ -1,0 +1,17 @@
+# Sample Startup-SBOM policy: `startup-sbom scan TARGET --policy policy/startup-sbom.policy.yaml`.
+# Fields: `startup-sbom policy fields`. Conditions in one `when:` must all hold; a list
+# means "any of". Actions: fail (exit 1), warn (reported), info (recorded only).
+version: 1
+rules:
+  - id: no-kev-reachable-root
+    description: A KEV-listed flaw on an execution path that is part of a chain to root
+    when: { kev: true, reachable: true, chain_reaches: [root, container-escape] }
+    action: fail
+  - id: epss-high-exposed
+    description: Likely-exploited flaw reachable from the network
+    when: { epss_gte: 0.5, network_exposed: true }
+    action: fail
+  - id: eol-distro
+    description: The distribution release no longer gets security updates
+    when: { finding_kind: eol }
+    action: warn

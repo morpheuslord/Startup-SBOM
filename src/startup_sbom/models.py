@@ -8,13 +8,13 @@ and versioned through :data:`SCHEMA_VERSION`.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-SCHEMA_VERSION = "2.2"
+SCHEMA_VERSION = "2.3"
 
 
 class _Model(BaseModel):
@@ -160,6 +160,20 @@ class SSVCDecision(StrEnum):
     ACT = "Act"
 
 
+class TerminalPrivilege(StrEnum):
+    """Strongest privilege an attack chain leaves the attacker holding (weakest first).
+
+    A fixed vocabulary for consumers such as cloudg: chain goals like
+    ``persistence`` or ``cloud_credentials`` are outcomes, not privileges, so a
+    chain ending there still reports the privilege it passed through.
+    """
+
+    USER = "user"  # an unprivileged local account
+    ROOT = "root"
+    CONTAINER_ESCAPE = "container_escape"
+    HOST = "host"
+
+
 # --------------------------------------------------------------------------- system
 class EOLInfo(_Model):
     product: str
@@ -222,6 +236,29 @@ class ContainerInfo(_Model):
     readonly_rootfs: bool | None = None
 
 
+class IdentityHints(_Model):
+    """Who the scanned system is, so other tools can join the report to their inventory.
+
+    Every field is a hint read from the target (or from how it was acquired); none
+    is verified against the cloud.  Credential files are only checked for presence;
+    their contents are never read.
+    """
+
+    cloud_provider: str | None = None  # aws | gcp | azure | oracle | alibaba | openstack | ...
+    instance_id: str | None = None  # cloud-init instance id, e.g. i-0abc...
+    account_id: str | None = None  # cloud account / project, when instance data records it
+    region: str | None = None
+    availability_zone: str | None = None
+    cloud_image_id: str | None = None  # provider image id, e.g. ami-0abc...
+    image_id: str | None = None  # image name the build recorded (/etc/image-id, IMAGE_ID=...)
+    image_version: str | None = None
+    image_digest: str | None = None  # OCI manifest digest (container and image targets)
+    image_reference: str | None = None  # image name as acquired (container and image targets)
+    cloud_agents: list[str] = Field(default_factory=list)  # amazon-ssm-agent, waagent, ...
+    credential_files: list[str] = Field(default_factory=list)  # presence only, never read
+    evidence: list[str] = Field(default_factory=list)  # in-image paths the hints came from
+
+
 # --------------------------------------------------------------------------- packages
 class Package(_Model):
     """An installed package (OS or language ecosystem)."""
@@ -253,6 +290,9 @@ class Package(_Model):
     location: str | None = None  # database or manifest that recorded it
     provenance_flags: list[str] = Field(default_factory=list)
     properties: dict[str, str] = Field(default_factory=dict)
+    # host: mode only: what live processes map this package's code into memory.
+    loaded_by: list[str] = Field(default_factory=list)  # Service.id, unit or "process:<name>"
+    evidence: list[str] = Field(default_factory=list)  # Evidence ids
 
 
 # --------------------------------------------------------------------------- services
@@ -374,6 +414,32 @@ class KEVInfo(_Model):
     forensic_triage: str | None = None
 
 
+class VexOrigin(StrEnum):
+    USER = "user"  # a --vex document supplied by the operator
+    VENDOR = "vendor"  # a distribution vendor feed (Red Hat, SUSE)
+
+
+class VexClaim(_Model):
+    """One VEX statement that matched a vulnerability on a package.
+
+    ``applied`` is False when the statement was cited but did not decide the status
+    (overridden by the operator's own VEX, or refused because the CVE is in CISA KEV);
+    ``note`` says why.
+    """
+
+    origin: VexOrigin
+    author: str | None = None
+    source: str  # feed document URL, or "<file name> (sha256:<digest>)" for --vex files
+    status: VulnStatus  # affected | not_affected | fixed | under_investigation
+    justification: str | None = None  # OpenVEX / CSAF justification label
+    statement: str | None = None  # impact statement or status notes
+    action: str | None = None  # action statement / remediation
+    product: str  # the product identifier the statement named
+    timestamp: str | None = None
+    applied: bool = True
+    note: str | None = None
+
+
 class Vulnerability(_Model):
     """A vulnerability matched against one installed package."""
 
@@ -398,6 +464,8 @@ class Vulnerability(_Model):
     references: list[str] = Field(default_factory=list)
     match_confidence: Confidence = Confidence.HIGH
     match_reason: str | None = None
+    vex: list[VexClaim] = Field(default_factory=list)  # matching VEX statements, cited
+    status_before_vex: VulnStatus | None = None  # matcher's status when VEX changed it
 
     @property
     def best_cvss(self) -> CVSSScore | None:
@@ -518,6 +586,7 @@ class AttackChain(_Model):
     mitigated: bool = False
     narrative: str
     explanation: Explanation | None = None
+    terminal_privilege: TerminalPrivilege | None = None  # None only in pre-2.3 reports
 
 
 # --------------------------------------------------------------------------- supply chain
@@ -661,6 +730,7 @@ class EvidenceKind(StrEnum):
     CONTAINER_CONFIG = "container_config"
     USER_INPUT = "user_input"
     DEFAULT = "default"  # an assumption the tool made (always surfaced)
+    LOADED_IN_MEMORY = "loaded_in_memory"  # seen in /proc/<pid>/maps of the live host
 
 
 class Evidence(_Model):
@@ -751,6 +821,9 @@ class Fix(_Model):
     cost: float = 1.0
     breaks: list[str] = Field(default_factory=list)  # AttackStep ids
     resolves: list[str] = Field(default_factory=list)  # Threat ids
+    services: list[str] = Field(default_factory=list)  # Service ids a hardening fix changes
+    directives: list[str] = Field(default_factory=list)  # systemd [Service] lines it sets
+    version: str | None = None  # upgrade fixes: the smallest version fixing every threat
 
 
 class WhatIf(_Model):
@@ -866,9 +939,77 @@ class AIAssessment(_Model):
     )
 
 
+# --------------------------------------------------------------------------- policy
+#: Trimmed, non-empty text of bounded length (exception and rule metadata).
+NonEmptyText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+
+
+class ExceptionMatch(_Model):
+    """Which findings an exception covers; every key given must match."""
+
+    id: NonEmptyText | None = None  # finding id: threat-..., chain-..., SC-...
+    vuln: NonEmptyText | None = None  # vulnerability id or alias
+    purl: NonEmptyText | None = None  # package purl; no version = every version
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> ExceptionMatch:
+        if self.id is None and self.vuln is None and self.purl is None:
+            raise ValueError("match needs at least one of: id, vuln, purl")
+        return self
+
+
+class RiskException(_Model):
+    """One accepted risk, as written in the exceptions file."""
+
+    match: ExceptionMatch
+    reason: NonEmptyText
+    owner: NonEmptyText
+    approved_by: NonEmptyText
+    expires: date  # valid through the end of this day (UTC)
+    ticket: NonEmptyText | None = None
+
+
+class AcceptedRisk(_Model):
+    """A finding covered by a valid exception: still reported, not gated."""
+
+    finding: str  # finding id
+    kind: str  # vulnerability | chain | supply_chain | eol
+    vulnerability: str | None = None
+    package: str | None = None
+    exception: RiskException
+
+
+class PolicyRuleResult(_Model):
+    """What one policy rule matched."""
+
+    id: str
+    action: Literal["fail", "warn", "info"]
+    description: str | None = None
+    matched: list[str] = Field(default_factory=list)  # finding ids, accepted ones included
+    accepted: list[str] = Field(default_factory=list)  # matched but covered by an exception
+
+
+class PolicyResult(_Model):
+    """Policy and exception evaluation attached to a report (``--policy``/``--exceptions``)."""
+
+    verdict: Literal["pass", "warn", "fail"] = "pass"
+    evaluated_on: date  # the day expiry was judged against (UTC)
+    policy_file: str | None = None
+    policy_sha256: str | None = None
+    exceptions_file: str | None = None
+    exceptions_sha256: str | None = None
+    rules: list[PolicyRuleResult] = Field(default_factory=list)
+    accepted: list[AcceptedRisk] = Field(default_factory=list)
+    expired: list[RiskException] = Field(default_factory=list)
+    unused: list[RiskException] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)  # why the verdict is not "pass"
+
+
 # --------------------------------------------------------------------------- report
 class TargetInfo(_Model):
-    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | container
+    kind: str  # dir | host | tar | docker-archive | oci-dir | oci-archive | registry | container
     reference: str
     digest: str | None = None
     platform: str | None = None
@@ -882,6 +1023,8 @@ class Coverage(_Model):
     offline: bool = False
     analysis_mode: str = "static"  # static | chroot
     runtime_probes: list[str] = Field(default_factory=list)  # chroot probes that ran
+    live_processes: int | None = None  # host: mode: processes whose memory maps were read
+    vex_sources: list[str] = Field(default_factory=list)  # VEX documents and feeds consulted
     limitations: list[str] = Field(default_factory=list)
 
 
@@ -916,6 +1059,7 @@ class Report(_Model):
     metadata: ScanMetadata
     os: OSInfo = Field(default_factory=OSInfo)
     container: ContainerInfo | None = None
+    identity: IdentityHints | None = None
     summary: Summary = Field(default_factory=Summary)
     packages: list[Package] = Field(default_factory=list)
     services: list[Service] = Field(default_factory=list)
@@ -929,6 +1073,7 @@ class Report(_Model):
     derivations: list[Derivation] = Field(default_factory=list)
     explanations: Explanations | None = None
     ai: AIAssessment | None = None
+    policy: PolicyResult | None = None  # schema 2.3: --policy / --exceptions results
     warnings: list[str] = Field(default_factory=list)
 
     def package_by_id(self) -> dict[str, Package]:

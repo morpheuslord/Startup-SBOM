@@ -1,0 +1,12 @@
+# CronJob only, reports to the default PVC.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+cronjob:
+  images:
+    - ref: docker.io/library/nginx
+      digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+    - ref: registry.example.com:5000/team/api:1.4
+      digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+      name: team-api
+  platform: linux/amd64
+  dockerConfigSecret: registry-pull

@@ -334,3 +334,37 @@ def test_manifest_parse_ignores_bogus_sources() -> None:
     raw = _manifest(GOOD, sources={"a": 1, "b": "x", "c": True})
     assert BundleManifest.parse(raw).sources == {"a": 1}
     assert BundleManifest.parse(_manifest(GOOD, sources=[1])).sources == {}
+
+
+# --------------------------------------------------------------------------- vendor VEX
+def test_bundle_carries_vendor_vex_for_offline_scans(
+    make_http: Callable[..., HttpClient], vctx: Callable[..., Any], tmp_path: Path
+) -> None:
+    import vulns.test_vex as vexdata
+    from startup_sbom.models import OSInfo, VulnStatus
+    from startup_sbom.vulns.vex import apply_vex
+
+    def rocky(**options: Any) -> Any:
+        ctx = vctx("Rocky Linux:9", os_id="rocky", **options)
+        ctx.os = OSInfo(
+            id="rocky", version_id="9.4", family="rhel", vuln_ecosystems=["Rocky Linux:9"]
+        )
+        return ctx
+
+    pkg = vexdata.rpm(vexdata.XZ_LIBS, "xz-libs", "5.2.5-8.el9_0", "xz")
+    vuln = vexdata.vuln(pkg.id, "xz-libs", "CVE-2024-3094")
+    online_cache = tmp_path / "online"
+    apply_vex(rocky(), [vuln], [pkg], make_http(vexdata.rh_router(), cache=online_cache))
+    bundle = tmp_path / "intel.tar.zst"
+    manifest = OfflineBundle(online_cache).export(bundle)
+    assert "security.access.redhat.com" in manifest.sources
+
+    air = tmp_path / "air"
+    OfflineBundle(air).import_bundle(bundle)
+    hits: list[str] = []
+    ctx = rocky(offline=True)
+    offline = make_http(vexdata.rh_router(hits), offline=True, cache=air)
+    out = apply_vex(ctx, [vuln], [pkg], offline)
+    assert out[0].status is VulnStatus.NOT_AFFECTED
+    assert hits == []  # nothing reached the (mock) network
+    assert not any("offline cache" in m for m in ctx.limitations)

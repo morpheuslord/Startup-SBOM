@@ -1,0 +1,127 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-20T09:14:03Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "author": "anchore",
+          "name": "syft",
+          "version": "1.18.1"
+        }
+      ]
+    },
+    "component": {
+      "bom-ref": "af63bd4c8601b7f1",
+      "type": "file",
+      "name": "/rootfs"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12&package-id=8b1ecb2d4c1b5c2e",
+      "type": "library",
+      "publisher": "Matthias Klose <doko@debian.org>",
+      "name": "bash",
+      "version": "5.2.15-2",
+      "licenses": [{ "license": { "id": "GPL-3.0-only" } }],
+      "cpe": "cpe:2.3:a:bash:bash:5.2.15-2:*:*:*:*:*:*:*",
+      "purl": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12",
+      "properties": [
+        { "name": "syft:package:foundBy", "value": "dpkg-db-cataloger" },
+        { "name": "syft:package:type", "value": "deb" },
+        { "name": "syft:location:0:path", "value": "/var/lib/dpkg/status" }
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/openssh-server@1:9.2p1-2%2Bdeb12u3?arch=amd64&upstream=openssh&distro=debian-12&package-id=0d6a7c0b6dfa5a91",
+      "type": "library",
+      "name": "openssh-server",
+      "version": "1:9.2p1-2+deb12u3",
+      "purl": "pkg:deb/debian/openssh-server@1:9.2p1-2%2Bdeb12u3?arch=amd64&upstream=openssh&distro=debian-12",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&upstream=glibc&distro=debian-12&package-id=11aa",
+      "type": "library",
+      "name": "libc6",
+      "version": "2.36-9+deb12u4",
+      "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&upstream=glibc&distro=debian-12",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=i386&upstream=glibc&distro=debian-12&package-id=22bb",
+      "type": "library",
+      "name": "libc6",
+      "version": "2.36-9+deb12u4",
+      "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=i386&upstream=glibc&distro=debian-12",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/tzdata@2024a-0%2Bdeb12u1?arch=all&distro=debian-12&package-id=33cc",
+      "type": "library",
+      "name": "tzdata",
+      "version": "2024a-0+deb12u1",
+      "purl": "pkg:deb/debian/tzdata@2024a-0%2Bdeb12u1?arch=all&distro=debian-12",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "pkg:pypi/requests@2.28.1?package-id=44dd",
+      "type": "library",
+      "name": "requests",
+      "version": "2.28.1",
+      "purl": "pkg:pypi/requests@2.28.1",
+      "properties": [{ "name": "syft:package:type", "value": "python" }]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12&package-id=55ee",
+      "type": "library",
+      "name": "ghost",
+      "version": "1.0-1",
+      "purl": "pkg:deb/debian/ghost@1.0-1?arch=amd64&distro=debian-12",
+      "properties": [{ "name": "syft:package:type", "value": "deb" }]
+    },
+    {
+      "bom-ref": "os:debian@12",
+      "type": "operating-system",
+      "name": "debian",
+      "version": "12",
+      "description": "Debian GNU/Linux 12 (bookworm)",
+      "swid": { "tagId": "debian", "name": "debian", "version": "12" },
+      "externalReferences": [
+        { "url": "https://bugs.debian.org", "type": "issue-tracker" },
+        { "url": "https://www.debian.org/", "type": "website" }
+      ],
+      "properties": [{ "name": "syft:distro:id", "value": "debian" }]
+    },
+    {
+      "bom-ref": "6ac9c6b2b0d5f2f8",
+      "type": "file",
+      "name": "/usr/bin/bash",
+      "hashes": [
+        { "alg": "SHA-1", "content": "c8b5f1b2a3d4e5f60718293a4b5c6d7e8f901234" },
+        { "alg": "SHA-256", "content": "0f343b0931126a20f133d67c2b018a3b5e3c0c8b5f1b2a3d4e5f60718293a4b5" }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:deb/debian/openssh-server@1:9.2p1-2%2Bdeb12u3?arch=amd64&upstream=openssh&distro=debian-12&package-id=0d6a7c0b6dfa5a91",
+      "dependsOn": [
+        "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&upstream=glibc&distro=debian-12&package-id=11aa"
+      ]
+    },
+    {
+      "ref": "pkg:deb/debian/bash@5.2.15-2?arch=amd64&distro=debian-12&package-id=8b1ecb2d4c1b5c2e",
+      "dependsOn": [
+        "pkg:deb/debian/libc6@2.36-9%2Bdeb12u4?arch=amd64&upstream=glibc&distro=debian-12&package-id=11aa",
+        "6ac9c6b2b0d5f2f8"
+      ]
+    }
+  ]
+}

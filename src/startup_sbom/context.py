@@ -25,6 +25,9 @@ class ScanOptions:
     epss: bool = True
     kev: bool = True
     derivative_fallback: bool = True  # rolling Debian derivatives -> Debian testing advisories
+    vex_files: tuple[Path, ...] = ()  # operator VEX documents (OpenVEX, CycloneDX, CSAF)
+    #: Vendor VEX feeds (Red Hat, SUSE): ``None`` applies them when the distro matches.
+    vendor_vex: bool | None = None
     eol: bool = True
     cache_dir: Path | None = None
     http_timeout: float = 30.0
@@ -68,6 +71,8 @@ class ScanContext:
     vuln_sources_used: set[str] = field(default_factory=set)
     """Vulnerability sources that were actually consulted for this target (an enabled
     source with no applicable packages, e.g. ``arch`` on a Debian system, is absent)."""
+    vex_sources: list[str] = field(default_factory=list)
+    """VEX documents and vendor feeds consulted (``user:<format>:<file>``, ``vendor:<key>``)."""
     on_warning: Callable[[str], None] | None = field(default=None, repr=False)
     """Live-display hook called with every warning (set by the pipeline)."""
 

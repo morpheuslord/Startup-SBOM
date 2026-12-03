@@ -22,6 +22,40 @@ Sources are selected with `--sources` (default `osv,arch`); every source failure
 
 Records from all sources are normalised (`vulns/normalize.py`) — CVE identity extraction, CVSS parsing through the `cvss` library, severity resolution (CVSS v4 > v3.1 > v3.0 > v2 > distro rating) — and merged per CVE and package, collapsing duplicates such as Debian's `DEBIAN-CVE-*` + `DSA-*`.
 
+## VEX ingest
+
+Matching says which advisories *name* an installed version. Distribution vendors often know more: code that is not built, a fix backported under the old version, a CVE that only ever affected another product line. Startup-SBOM reads that knowledge from VEX documents (`vulns/vex/`) after matching and after KEV/EPSS enrichment, and applies it to the matches it already has. VEX never adds matches.
+
+**Operator VEX** — `--vex FILE` (repeatable) reads OpenVEX (0.2.0 and the older 0.0.x layout), CycloneDX VEX (1.4+, `vulnerabilities[].analysis` with `affects` refs that are bom-refs or BOM-Links) and CSAF 2.0 documents of category `csaf_vex`. A file that is none of these, is not JSON, or is larger than 64 MiB stops the scan with exit code 2. The report names the file as `name (sha256:…)`, never by its host path.
+
+**Vendor VEX** — `--vendor-vex` (default: on when the distribution matches; `--no-vendor-vex` turns it off) applies the vendors' per-CVE CSAF VEX feeds:
+
+| Vendor | Feed | Applied to |
+|---|---|---|
+| Red Hat | `https://security.access.redhat.com/data/csaf/v2/vex/` | RHEL and UBI, and the rebuilds Rocky Linux and AlmaLinux (the claim then says so) |
+| SUSE | `https://ftp.suse.com/pub/projects/security/csaf-vex/` | SLES, SLES for SAP, SLE Micro, openSUSE Leap and Tumbleweed |
+
+Both directories publish `changes.csv` (every document path with its last change time), `index.txt` and `deletions.csv`. A scan reads `changes.csv` (cached for 24 h), then fetches only the documents of the CVEs it matched on rpm packages, each cached under its change time, so an unchanged document is never fetched twice. `startup-sbom db update` refreshes both indexes and re-fetches every cached document whose change time moved, dropping documents the vendor withdrew (`--no-vendor-vex` skips this). Offline scans use the cache only; a missing index or document is a coverage limitation and the match keeps the matcher's status. Canonical was evaluated and is not used: it publishes only a single 80 MB `vex-all.tar.xz` of OpenVEX documents, with no per-CVE files or change index, and its Ubuntu data already reaches OSV.dev. Red Hat's full `csaf_vex_<date>.tar.zst` archive (about 450 MB, zstd) is not used either; per-CVE fetches cover what a scan needs.
+
+**Matching statements to findings.** A statement matches a finding when one of its vulnerability ids — the name and its aliases — equals the finding's id, an OSV alias or an advisory id (so a statement about `GHSA-…` or `RHSA-…` applies to the CVE OSV matched), and one of its products names the installed package:
+
+* purl type and name must match (PyPI names PEP 503-normalised), and the namespace must match unless the product is scoped by a platform CPE (that is how a Red Hat statement reaches the same package on Rocky Linux);
+* a product with no version means every version; otherwise the version must be equal (rpm epochs compared through the `epoch` qualifier or an `epoch:` prefix);
+* `arch=src` names the source package and so every binary built from it;
+* `distro`, `upstream` and `repository_url` qualifiers are informational; any other qualifier the statement sets must be equal;
+* CSAF relationships (`openssl as a component of Red Hat Enterprise Linux 9`) carry a platform CPE. Vendor statements are applied **only** when that platform is the scanned system: for Red Hat, `enterprise_linux` / `rhel_els` with the same major version, or an EUS/E4S/AUS/TUS stream with the exact minor version; for SUSE, the same version and service pack (`sles:15:sp6` for 15.6), the same SLE Micro version, or `opensuse:leap:<version>` / `opensuse:tumbleweed`. A vendor statement without a platform is never applied. CSAF documents passed with `--vex` use the same platform rules when the publisher is Red Hat or SUSE, and are matched on the component purl otherwise.
+
+**Precedence and safety rules**
+
+1. **Vendor `not_affected` downgrades the match** to `not_affected`, shown as *not_affected (vendor VEX: Red Hat Product Security)* with the vendor's justification and statement. The finding stays in the report, in the VEX outputs and in `vulnerabilities[].vex`, but it no longer produces a threat, counts in the summary or trips `--fail-on`. A vendor `fixed` for the exact installed build does the same.
+2. **KEV conflict.** If the CVE is in CISA KEV and the vendor says `not_affected` (or `fixed`), the downgrade is **refused**: the finding stays actionable, the claim is kept with `applied: false` and the note *not applied: the CVE is in CISA KEV*, and the scan warns. The check needs KEV data: with `--no-kev` it cannot fire.
+3. **Operator VEX overrides vendor VEX.** When any `--vex` statement matches, it decides the status (including raising a vendor `not_affected` back to `affected`); the vendor statement is still cited with `applied: false` and *overridden by operator VEX*. Operator `not_affected` for a KEV-listed CVE is applied, with a warning.
+4. **Within one origin**, the newest statement wins (statement timestamp, else the document's); on a tie the most conservative status wins (`affected` > `under_investigation` > `fixed` > `not_affected`).
+5. **Vendor statements only lower a match.** A vendor `affected` or `under_investigation` is a citation and leaves the matcher's status alone (an operator `affected` keeps the more specific `will_not_fix` / `no_fix_available`).
+6. **Startup-SBOM's own VEX stays conservative.** Unreachable code is still `under_investigation` in `-f openvex`, `-f cdx-vex` and `-f csaf-vex` unless `--vex-unreachable-not-affected` is given, and KEV-listed findings never become `not_affected` from reachability alone. Statuses decided by ingested VEX are carried into those outputs with their source named in the statement.
+
+Every matching statement is cited, whether or not it decided the status, as a `VexClaim` in `vulnerabilities[].vex` (`origin`, `author`, `source`, `status`, `justification`, `statement`, `action`, `product`, `timestamp`, `applied`, `note`); `status_before_vex` records the matcher's status when VEX changed it, and `metadata.coverage.vex_sources` lists the documents and feeds consulted. For findings that remain threats, the claims also appear as evidence of the match derivation.
+
 ### Version comparators
 
 `vulns/versions.py` ports the reference algorithms so results are identical to the distribution tooling: dpkg `verrevcmp` (`~` ordering, epochs, revisions), `rpmvercmp` (including `~` pre- and `^` post-release, compared as `epoch:version-release`), apk-tools `apk_version_compare` (suffix ordering `_alpha < _beta < _pre < _rc < release < …`), pacman `alpm_pkg_vercmp`, PEP 440 for PyPI and a SemVer-like ordering for other language ecosystems.
@@ -90,7 +124,7 @@ The reason is recorded in each threat's evidence (`attacker state: local → loc
 
 ## Attack chains
 
-`threat/rules.py` is a forward-chaining rule set over a `FactBase` extracted from the report (threats, services, privileged binaries, the kernel, container posture, writable units, blast-radius edges). Each rule yields edges in the privilege lattice `remote → local:<user> → root → container_escape/host → persistence`:
+`threat/rules.py` is a forward-chaining rule set over a `FactBase` extracted from the report (threats, services, privileged binaries, the kernel, container posture, writable units, blast-radius edges, cloud identity hints). Each rule yields edges in the privilege lattice `remote → local:<user> → root → container_escape/host → persistence`, plus `root → cloud_credentials`:
 
 | Rule | Edge |
 |---|---|
@@ -105,6 +139,9 @@ The reason is recorded in each threat's evidence (`attacker state: local → loc
 | R10 | Supply-chain compromise propagating along code-loading edges |
 | R11 | Persistence establishment |
 | R12 | Hardening that prunes an edge or downgrades its likelihood (multiplicative) |
+| R13 | Cloud credentials reachable from root: cloud-init recorded a cloud instance, a cloud agent is installed, or credential files are present (never for container scans) |
+
+R13 is where a cross-account path continues: its chains end in the goal `cloud_credentials`, the step uses ATT&CK T1552.005 (instance metadata API) on a cloud instance or T1552.001 (credentials in files) when only credential files were found, and the evidence names the instance id, agents and file paths that triggered it. The facts come from the report's [identity hints](outputs.md#native-report-schema-23); credential files are checked for presence only. Chains that do not reach the cloud keep their ids, because R13 only adds new chains. Every chain also carries `terminal_privilege`: the strongest privilege it passes through (`user`, `root`, `container_escape` or `host`), so a chain ending in `persistence` or `cloud_credentials` still says what the attacker held on the machine. See [cloudg exchange](design/cloudg-exchange.md).
 
 R3, R4, R5 and R7 fire only for threats whose post-condition is `root`, that grant control or escalate privilege, and whose attack vector is local (or unknown). R5 requires evidence that the privileged binary actually maps the vulnerable library: a recorded link edge from its closure, or — only when no closure could be recorded (link analysis off or the binary unreadable) — the C library/loader package itself (`libc6`, `glibc`, `musl`), which every dynamically linked program maps. A setuid binary merely being present on the system is not enough.
 

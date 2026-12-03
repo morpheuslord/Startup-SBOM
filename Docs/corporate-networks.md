@@ -14,7 +14,10 @@ startup-sbom net hosts --json   # for firewall automation
 Every row has the host, the allowed path prefix (most hosts allow any path; shared code
 hosts such as `raw.githubusercontent.com` only fixed paths), why the tool goes there and
 which command or flag causes it. The list is the same data the HTTP client enforces, and
-the table in `SECURITY.md` is generated from it. A default `scan` needs `api.osv.dev`,
+the table in `SECURITY.md` is generated from it. Destinations you name yourself are
+allowed only for that one command, never globally: a `registry:<ref>` scan may also reach
+that registry (below `/v2/`), the token endpoint it advertises, and the storage hosts it
+redirects digest-verified downloads to. A default `scan` needs `api.osv.dev`,
 `www.cisa.gov`, `epss.empiricalsecurity.com` (falling back to `api.first.org`) and
 `endoflife.date`; everything else is opt-in.
 
@@ -69,6 +72,10 @@ startup-sbom db update --osv redistributable --eol
 - `--eol` caches every endoflife.date product, so the end-of-life check works for any
   release.
 - `--arch` adds the Arch Linux tracker.
+- Vendor VEX (Red Hat, SUSE) is refreshed by default (`--no-vendor-vex` to skip): the
+  indexes plus every VEX document your earlier online scans fetched. Scan a
+  representative image online once before exporting so the documents you need travel
+  in the bundle.
 
 Offline, a cached export answers the same way `api.osv.dev` would: the package is looked
 up by name, the record's ecosystem must match, and the installed version is checked

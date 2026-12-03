@@ -49,9 +49,10 @@ oci-dir:<dir>         OCI image layout directory
 oci-archive:<file>    OCI image layout tarball
 docker:<ref>          live engine: container first, then image (also podman:, nerdctl:)
 docker-container:<c>  container only (also podman-/nerdctl-container:, container:)
+registry:<ref>        pull from a registry over HTTPS, no engine (alpine:3.20, ghcr.io/org/app@sha256:…)
 ```
 
-Live-engine targets go through the engine *CLI* (never the socket), so Docker contexts, Docker Desktop, rootless engines and podman machine all behave the same; multi-platform images are selected with `--platform`, e.g. `linux/arm64`.
+Live-engine targets go through the engine *CLI* (never the socket), so Docker contexts, Docker Desktop, rootless engines and podman machine all behave the same; multi-platform images are selected with `--platform`, e.g. `linux/arm64`. `registry:` speaks the OCI distribution API directly, verifies every download against its digest and uses your Docker credentials and credential helpers; see [Scanning images from a registry](registry-targets.md).
 
 ### Typical invocations
 
@@ -61,6 +62,9 @@ startup-sbom scan dir:/mnt/target_root -f html -f cyclonedx -o out/
 
 # A container image without any engine installed
 startup-sbom scan oci-archive:image.tar -f sarif --fail-on act
+
+# Straight from a registry, for another architecture
+startup-sbom scan registry:alpine:3.20 --platform linux/arm64 -f json
 
 # The machine you are on
 sudo startup-sbom scan host: -f markdown

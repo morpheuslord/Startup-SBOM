@@ -13,6 +13,12 @@ from typing import Annotated, Any
 
 import typer
 
+#: Destinations the user names on the command line; allowed for that one command only.
+PER_COMMAND = (
+    "Per command only (never global): scan registry:<ref> may also reach that registry "
+    "below /v2/, the token endpoint it advertises, and digest-verified blob redirects."
+)
+
 app = typer.Typer(help="Outbound network access: the HTTPS allow-list.", no_args_is_help=True)
 
 
@@ -62,3 +68,4 @@ def hosts(
                 typer.echo(f"https://{row['host']}{path if row['path_restricted'] else ''}")
             typer.echo(f"    purpose:    {row['purpose']}")
             typer.echo(f"    enabled by: {row['enabled_by']}")
+        typer.echo(PER_COMMAND)

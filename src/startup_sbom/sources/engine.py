@@ -11,6 +11,7 @@ are read through the tar VFS, never extracted.  Engine output is untrusted.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -101,16 +102,35 @@ def find_engines(names: tuple[str, ...]) -> list[Engine]:
 
 
 # --------------------------------------------------------------------------- subprocess
-def run_streaming(argv: list[str], out: IO[bytes], *, timeout: float, max_bytes: int) -> RunResult:
-    """Run ``argv`` (no shell) streaming stdout into ``out`` with a byte cap and timeout."""
+def run_streaming(
+    argv: list[str],
+    out: IO[bytes],
+    *,
+    timeout: float,
+    max_bytes: int,
+    stdin: bytes | None = None,
+) -> RunResult:
+    """Run ``argv`` (no shell) streaming stdout into ``out`` with a byte cap and timeout.
+
+    ``stdin`` is a small input written up front (credential helpers read the
+    registry URL this way); otherwise stdin is ``/dev/null``.
+    """
     timed_out = threading.Event()
     with tempfile.TemporaryFile() as errf:
         try:
             proc = subprocess.Popen(  # noqa: S603 - absolute CLI path, argv list, validated refs
-                argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errf
+                argv,
+                stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=errf,
             )
         except OSError as exc:
             raise TargetError(f"cannot run {os.path.basename(argv[0])}: {exc}") from exc
+        if stdin is not None and proc.stdin is not None:
+            with contextlib.suppress(OSError):
+                proc.stdin.write(stdin)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
 
         def _kill() -> None:
             timed_out.set()
@@ -146,10 +166,16 @@ def run_streaming(argv: list[str], out: IO[bytes], *, timeout: float, max_bytes:
         return RunResult(rc, errf.read(MAX_STDERR), total)
 
 
-def run_capture(argv: list[str], *, timeout: float = INSPECT_TIMEOUT) -> tuple[int, bytes, bytes]:
+def run_capture(
+    argv: list[str],
+    *,
+    timeout: float = INSPECT_TIMEOUT,
+    max_bytes: int = MAX_INSPECT_BYTES,
+    stdin: bytes | None = None,
+) -> tuple[int, bytes, bytes]:
     """Run a small-output command; return ``(returncode, stdout, stderr)``."""
     with tempfile.TemporaryFile() as buf:
-        res = run_streaming(argv, buf, timeout=timeout, max_bytes=MAX_INSPECT_BYTES)
+        res = run_streaming(argv, buf, timeout=timeout, max_bytes=max_bytes, stdin=stdin)
         buf.seek(0)
         return res.returncode, buf.read(), res.stderr
 
