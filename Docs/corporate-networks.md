@@ -112,8 +112,10 @@ gh attestation verify intel.tar.zst -R morpheuslord/Startup-SBOM \
 startup-sbom db import intel.tar.zst
 ```
 
-Dated tags (`:YYYY-MM-DD`) are kept for reproducible scans. The data's licences and
-attribution are in `NOTICE.md`.
+Dated tags (`:YYYY-MM-DD`) are kept for reproducible scans. The artifact's
+`org.opencontainers.image.created` annotation records when the bundle was built (UTC,
+RFC 3339), and `dev.startup-sbom.bundle.sha256` its digest, for `db import --sha256`.
+The data's licences and attribution are in `NOTICE.md`.
 
 ### In a container with no network
 

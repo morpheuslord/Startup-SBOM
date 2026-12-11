@@ -20,7 +20,7 @@ The parser handles continuation lines, valueless fields and non-UTF-8 bytes with
 * **Berkeley DB hash** (`/var/lib/rpm/Packages`) — either byte order; hash pages are scanned linearly and `H_OFFPAGE` overflow chains followed with loop protection, so bucket hashing is never needed.
 * **NDB** (`Packages.db`, openSUSE/SLE 15 SP3+) — slots and `BlbS`-prefixed blobs with every offset and length validated.
 
-Header blobs themselves are decoded by a bounds-checked parser (`header.py`) that validates every tag, offset and count, including install-time "dribble" entries overriding region entries. OpenPGP signature packets in the signature tags are decoded (`pgp.py`) just far enough to extract the issuer key id, fingerprint, algorithms and creation time. `gpg-pubkey` pseudo-packages are not reported as packages; they map signature key ids to signer names. CBL-Mariner / Azure Linux distroless images without an rpmdb are read from their container manifest.
+Header blobs themselves are decoded by a bounds-checked parser (`header.py`) that validates every tag, offset and count, including install-time "dribble" entries overriding region entries. Values from a corrupt header are dropped rather than guessed at: a file mode wider than RPM's 16 bits, for example, is treated as unknown and the path is listed as a file. OpenPGP signature packets in the signature tags are decoded (`pgp.py`) just far enough to extract the issuer key id, fingerprint, algorithms and creation time. `gpg-pubkey` pseudo-packages are not reported as packages; they map signature key ids to signer names. CBL-Mariner / Azure Linux distroless images without an rpmdb are read from their container manifest.
 
 ## apk (Alpine, Wolfi/Chainguard, postmarketOS)
 
