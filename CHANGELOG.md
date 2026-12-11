@@ -8,6 +8,14 @@ pre-releases, e.g. `2.1.0rc1`).
 The release workflow copies the section whose heading matches the pushed tag
 (`## [X.Y.Z]`) into the GitHub release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- The rpm reader no longer crashes on a corrupt header that stores file modes in a
+  wider integer type than RPM's 16 bits; such modes are ignored and the paths are
+  listed as files (found by fuzzing).
+
 ## [2.1.0] - 2026-12-03
 
 A large feature release aimed at enterprise use: bring-your-own SBOMs, VEX ingest,
