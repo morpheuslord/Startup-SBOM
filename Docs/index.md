@@ -13,7 +13,25 @@ rules, as which user, exposed on which ports — and turns that context into
 concrete, ranked security findings. Nothing in the target is ever mounted,
 extracted or modified, and in the default static mode nothing is executed.
 
-!!! tip "Latest release: 2.0.5"
+!!! tip "Latest release: 2.1.1"
+    **2.1.1** is a bug-fix release: the rpm reader no longer crashes on a corrupt header
+    with oversized file modes (found by fuzzing), and the daily
+    [offline intel bundle](corporate-networks.md#the-published-daily-bundle) publishes
+    again.
+
+    **New in 2.1.0:**
+
+    * **Bring your own SBOM and VEX**: [enrich](enrich.md) an existing CycloneDX or SPDX
+      SBOM with the scan's findings, and apply OpenVEX, CycloneDX VEX and CSAF statements.
+    * **Gating in CI**: [policy as code and exceptions](policy.md), [diff mode](diff.md),
+      and [rematch](rematch.md) of stored reports without the target.
+    * **More targets and outputs**: [registry images](registry-targets.md),
+      [Kubernetes](kubernetes.md), [compliance profiles](compliance.md),
+      [fix artifacts](fix-artifacts.md), SPDX 3.0.1 and [OCSF](siem-ocsf.md).
+    * **Air gaps and enterprise LLMs**: a signed offline intel bundle, proxy CA support
+      ([Corporate networks](corporate-networks.md)), and Bedrock, Azure OpenAI and Vertex
+      AI routes ([Intelligence and AI](intelligence-and-ai.md)).
+
     **2.0.5** is a security release: it ships patched joserfc and pyasn1.
     If you installed with pip or `uv tool`, upgrade the dependencies too
     (`uv tool upgrade startup-sbom`).

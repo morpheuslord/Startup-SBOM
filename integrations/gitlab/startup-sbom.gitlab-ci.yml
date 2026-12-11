@@ -16,7 +16,7 @@
 # and fails the pipeline when a finding reaches SSBOM_FAIL_ON.
 
 variables:
-  SSBOM_IMAGE: ghcr.io/morpheuslord/startup-sbom:2.1.0  # pin by digest in production
+  SSBOM_IMAGE: ghcr.io/morpheuslord/startup-sbom:2.1.1  # pin by digest in production
   SSBOM_TARGET: docker-archive:image.tar
   SSBOM_FAIL_ON: high      # none | low | medium | high | critical | attend | act
   SSBOM_OUTPUT: startup-sbom-out
