@@ -74,6 +74,8 @@ jobs:
           digest="$(sha256sum "$RUNNER_TEMP/out/intel.tar.zst" | cut -d' ' -f1)"
           echo "sha256=${digest}" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          # the OCI "created" annotation must be an RFC 3339 date-time, not a bare date
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Attest the bundle (Sigstore)
         id: attest
@@ -89,6 +91,7 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
           DAY: ${{ steps.export.outputs.date }}
+          CREATED: ${{ steps.export.outputs.created }}
           DIGEST: ${{ steps.export.outputs.sha256 }}
         run: |
           set -euo pipefail
@@ -99,7 +102,7 @@ jobs:
           oras push "${repo}:${DAY}" \
             --artifact-type "$ARTIFACT_TYPE" \
             --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --annotation "org.opencontainers.image.created=${DAY}" \
+            --annotation "org.opencontainers.image.created=${CREATED}" \
             --annotation "dev.startup-sbom.bundle.sha256=${DIGEST}" \
             "intel.tar.zst:${LAYER_TYPE}" \
             "intel.tar.zst.sigstore.json:application/vnd.dev.sigstore.bundle.v0.3+json"
