@@ -17,7 +17,8 @@ extracted or modified, and in the default static mode nothing is executed.
     **2.1.1** is a bug-fix release: the rpm reader no longer crashes on a corrupt header
     with oversized file modes (found by fuzzing), and the daily
     [offline intel bundle](corporate-networks.md#the-published-daily-bundle) publishes
-    again.
+    again. It also patches glob (GHSA-c6wh-w8c3-cv3g) in the CI-only Codacy tooling;
+    nothing in the installed package changes for it.
 
     **New in 2.1.0:**
 
