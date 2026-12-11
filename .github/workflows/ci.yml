@@ -525,3 +525,25 @@ jobs:
           name: conformance-crosscheck
           path: ${{ runner.temp }}/conformance/
           if-no-files-found: ignore
+
+  # The one check branch protection should require. It passes only when every
+  # blocking job above succeeded (or was skipped on purpose), so a PR whose CI
+  # never ran or is still running cannot be merged, and renaming a job or a
+  # matrix entry never strands a required check name.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [lint, typecheck, test, build, e2e, docs, image, action]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every blocking job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          bad=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")' <<< "$RESULTS")
+          if [ -n "$bad" ]; then
+            echo "::error::not green: $bad"
+            exit 1
+          fi

@@ -120,6 +120,10 @@ instead of opening a public issue.
   (the oldest supported), on macOS and Windows with Python 3.14, and on Linux with
   Python 3.15 (experimental), plus an end-to-end scan of exported Debian, Alpine and
   Rocky Linux images.
+- A pull request is merged only once the `ci-ok` check is green. It sums up every
+  blocking CI job (lint, mypy, tests, build, e2e, docs, container image and the
+  composite action) and fails if any of them failed or was cancelled. A pull request
+  without it, because CI never started or is still running, is not merged either.
 
 ## Fuzzing
 

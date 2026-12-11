@@ -114,7 +114,7 @@ The Baseline series (OSPS Baseline) is a separate form on the same site; do it a
 | Baseline control (summary) | What to set |
 |---|---|
 | Multi-factor authentication for anyone with write or admin access | 2FA on the maintainer GitHub account and on the PyPI account. |
-| Primary branch protected from direct pushes | Branch ruleset on `main`: require a pull request before merging and the `lint`, `mypy`, `test`, `build` and `security` checks. Required approvals 0 while there is one maintainer, 1 once there are two. |
+| Primary branch protected from direct pushes | Branch ruleset on `main`: require a pull request before merging and the `ci-ok` check (it sums up every blocking CI job, so matrix changes never strand a required check name) plus the Security workflow's checks. Required approvals 0 while there is one maintainer, 1 once there are two. |
 | Primary branch protected from deletion and history rewrites | Same ruleset: block force pushes and deletion. |
 | Released assets cannot be changed after release | Settings → General → Releases → immutable releases; cut releases only by pushing tags. |
 | CI/CD uses least-privilege, non-persistent credentials | Already done in the workflows (`permissions: {}` at the top, per-job grants, `persist-credentials: false`). Keep the default workflow token read-only in Settings → Actions. |
