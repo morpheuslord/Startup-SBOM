@@ -273,7 +273,7 @@ as one verified archive; a signed bundle is also published daily to GHCR.
 
 ```yaml
 - repo: https://github.com/morpheuslord/Startup-SBOM
-  rev: v2.1.0
+  rev: v2.1.1
   hooks:
     - id: startup-sbom
       args: [scan, "dir:rootfs", --offline, --fail-on, act]

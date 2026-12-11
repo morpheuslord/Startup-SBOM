@@ -8,7 +8,7 @@ is in [SECURITY.md](https://github.com/morpheuslord/Startup-SBOM/blob/main/SECUR
 
 Startup-SBOM follows [Semantic Versioning](https://semver.org/) for its public interface:
 
-* **Patch** (`2.0.x`): bug fixes, security fixes, dependency updates.
+* **Patch** (`2.1.x`): bug fixes, security fixes, dependency updates.
 * **Minor** (`2.x.0`): new features, new output formats, new report fields. Existing
   behaviour keeps working.
 * **Major** (`x.0.0`): the only place where breaking changes happen.
@@ -71,7 +71,7 @@ If you validate reports, pin the schema you validate against: save the output of
 
 | Release line | Fixes |
 |---|---|
-| Latest minor of the current major (now 2.0.x) | All bug and security fixes, as patch releases. |
+| Latest minor of the current major (now 2.1.x) | All bug and security fixes, as patch releases. |
 | Previous minor of the current major | Security fixes only, for **90 days** after the next minor is released. |
 | Older 2.x minors | None. Upgrade to the latest 2.x release. |
 | 1.x (`main.py`, `sbom_manager/`) | None. Known critical issues; do not run it. |

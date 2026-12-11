@@ -175,7 +175,12 @@ def test_sampler_keeps_the_last_reading_across_exec(tmp_path: Path) -> None:
     wait_for(lambda: sampler.peak_kb == 2048)
     status.write_text("State:\tZ (zombie)\n", encoding="utf-8")  # no VmHWM: keep the last
     time.sleep(0.05)
-    status.unlink()  # gone: the thread stops on its own
+    for _ in range(200):  # Windows refuses to delete a file the sampler has open: retry
+        try:
+            status.unlink()  # gone: the thread stops on its own
+            break
+        except PermissionError:
+            time.sleep(0.005)
     sampler.join(timeout=5)
     assert not sampler.is_alive()
     assert sampler.finish() == 2.0

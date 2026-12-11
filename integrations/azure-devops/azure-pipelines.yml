@@ -27,7 +27,7 @@ variables:
 resources:
   containers:
     - container: startup_sbom
-      image: ghcr.io/morpheuslord/startup-sbom:2.1.0  # pin by digest in production
+      image: ghcr.io/morpheuslord/startup-sbom:2.1.1  # pin by digest in production
       options: --entrypoint "" --user 0:0
 
 jobs:

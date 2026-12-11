@@ -5,7 +5,7 @@ description: >-
   and, optionally, each node's root filesystem read-only (DaemonSet).
 type: application
 version: 0.1.0
-appVersion: "2.1.0"
+appVersion: "2.1.1"
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/morpheuslord/Startup-SBOM
 sources:

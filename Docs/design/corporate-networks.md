@@ -69,6 +69,8 @@ Status: implemented. User documentation: `Docs/corporate-networks.md`.
    core feed failed, round-trips the bundle through `db import` before publishing, and
    pushes `ghcr.io/<owner>/startup-sbom-intel:<date>` plus `:latest` with
    `oras-project/setup-oras` (SHA-pinned v2.0.4, which installs a checksum-verified oras).
+   The `org.opencontainers.image.created` annotation must be an RFC 3339 date-time (oras
+   rejects a bare date), so it carries the build timestamp while the tag stays the date.
 9. **Redistribution.** Checked per dataset and recorded in `NOTICE.md`. Chainguard/Wolfi
    (CC BY-NC-ND) and Alpaquita (licence not confirmed) are excluded from the published
    bundle (`REDISTRIBUTABLE` in `osvmirror.py`); the Arch tracker (no published terms)

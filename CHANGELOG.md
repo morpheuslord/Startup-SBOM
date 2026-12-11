@@ -8,6 +8,28 @@ pre-releases, e.g. `2.1.0rc1`).
 The release workflow copies the section whose heading matches the pushed tag
 (`## [X.Y.Z]`) into the GitHub release notes.
 
+## [2.1.1] - 2026-12-11
+
+A patch release: a crash fix in the rpm reader found by fuzzing, the daily intel bundle
+publishing again, and a leaner CI test matrix. No behaviour or output changes beyond the
+fix.
+
+### Fixed
+
+- The rpm reader no longer crashes on a corrupt header that stores file modes in a
+  wider integer type than RPM's 16 bits; such modes are ignored and the paths are
+  listed as files (found by fuzzing).
+- The daily offline intel bundle publishes again. Its OCI `created` annotation was a bare
+  date, which `oras` rejects; it is now an RFC 3339 UTC timestamp. Dated tags stay
+  `:YYYY-MM-DD`.
+
+### Changed
+
+- CI runs the test suite in 5 jobs instead of 13: Linux on Python 3.14 (the only job
+  measuring coverage) and 3.11, macOS and Windows on 3.14, and the experimental 3.15.
+- The peak-RSS sampler test no longer fails on Windows when the status file is removed
+  while the sampler is reading it.
+
 ## [2.1.0] - 2026-12-03
 
 A large feature release aimed at enterprise use: bring-your-own SBOMs, VEX ingest,

@@ -116,8 +116,10 @@ instead of opening a public issue.
   of real systems. Tests that need real symlinks or POSIX permissions should skip on
   Windows rather than fail.
 - Tests needing the internet are marked `@pytest.mark.network` and are excluded in CI.
-- CI runs the suite on Linux, macOS and Windows with Python 3.11 to 3.14 (3.15 is
-  experimental), plus an end-to-end scan of exported Debian, Alpine and Rocky Linux images.
+- CI runs the suite with coverage on Linux with Python 3.14, on Linux with Python 3.11
+  (the oldest supported), on macOS and Windows with Python 3.14, and on Linux with
+  Python 3.15 (experimental), plus an end-to-end scan of exported Debian, Alpine and
+  Rocky Linux images.
 
 ## Fuzzing
 
