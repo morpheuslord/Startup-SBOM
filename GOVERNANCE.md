@@ -22,8 +22,8 @@ on PyPI, if they can publish).
 ## How decisions are made
 
 * Day-to-day changes are decided in the pull request: a change is merged when a
-  maintainer approves it and CI passes. Maintainers' own changes also go through pull
-  requests.
+  maintainer approves it and CI passes (the `ci-ok` check). Maintainers' own changes
+  also go through pull requests.
 * Larger changes (a new target scheme, package manager, init system or output format, a
   change to the security model in [SECURITY.md](SECURITY.md), anything that breaks the
   [public interface](Docs/support.md)) start as an issue or discussion, and the agreed

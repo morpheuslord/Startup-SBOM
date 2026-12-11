@@ -29,6 +29,9 @@ matrix. No behaviour or output changes beyond the fix.
   measuring coverage) and 3.11, macOS and Windows on 3.14, and the experimental 3.15.
 - The peak-RSS sampler test no longer fails on Windows when the status file is removed
   while the sampler is reading it.
+- CI has a single `ci-ok` gate job that passes only when every blocking job succeeded,
+  for branch protection to require. Release 2.1.0's pull request was merged without a
+  CI run on its final commit, which cost the Scorecard CI-Tests check a point.
 
 ### Security
 
