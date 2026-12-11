@@ -11,8 +11,8 @@ The release workflow copies the section whose heading matches the pushed tag
 ## [2.1.1] - 2026-12-11
 
 A patch release: a crash fix in the rpm reader found by fuzzing, the daily intel bundle
-publishing again, and a leaner CI test matrix. No behaviour or output changes beyond the
-fix.
+publishing again, a patched glob in the CI-only Codacy tooling, and a leaner CI test
+matrix. No behaviour or output changes beyond the fix.
 
 ### Fixed
 
@@ -29,6 +29,14 @@ fix.
   measuring coverage) and 3.11, macOS and Windows on 3.14, and the experimental 3.15.
 - The peak-RSS sampler test no longer fails on Windows when the status file is removed
   while the sampler is reading it.
+
+### Security
+
+- Codacy CLI tooling (CI only, not shipped): every copy of glob is now 14.0.9
+  (GHSA-c6wh-w8c3-cv3g, absolute `ignore` patterns bypassed when the root path contains
+  braces). The five glob 7.2.3 copies under the ESLint, Stylelint and Stylus tool trees,
+  which the codacy job never runs, are overridden too. `npm audit` reports 0
+  vulnerabilities, and Scorecard's Vulnerabilities check has nothing left to report.
 
 ## [2.1.0] - 2026-12-03
 
