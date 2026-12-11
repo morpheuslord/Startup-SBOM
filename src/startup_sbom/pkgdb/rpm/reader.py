@@ -52,6 +52,7 @@ _MACRO_EXPAND = {
     "%{_sharedstatedir}": "/var/lib",
 }
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+_MAX_FILE_MODE = 0xFFFF  # rpm stores file modes as uint16
 _SIG_TAGS = (rpmtag.RSAHEADER, rpmtag.DSAHEADER, rpmtag.SIGPGP, rpmtag.SIGGPG)
 _MAX_WARNINGS = 50
 
@@ -277,7 +278,10 @@ def _files(
             if state not in (rpmtag.FILESTATE_NORMAL, rpmtag.FILESTATE_NETSHARED):
                 skipped += 1
                 continue
-        if i < len(modes) and st_mod.S_ISDIR(modes[i]):
+        # RPM file modes are 16-bit. A wider one only comes from a corrupt header
+        # (a FILEMODES tag stored as INT32/INT64), so treat it as unknown rather than
+        # guess, and never hand it to S_ISDIR, which overflows past 32 bits.
+        if i < len(modes) and modes[i] <= _MAX_FILE_MODE and st_mod.S_ISDIR(modes[i]):
             dirs.append(path)
             continue
         files.append(path)

@@ -222,6 +222,42 @@ def test_dirindex_out_of_range_is_skipped():
     assert any("invalid directory index" in m for m in msgs)
 
 
+@pytest.mark.parametrize(
+    ("mode_type", "modes", "dirs", "files"),
+    [
+        # Regression from ClusterFuzzLite: a FILEMODES tag stored as INT64 gave a mode
+        # wider than any real one, and stat.S_ISDIR raised OverflowError.
+        (rpmtag.INT64, [2**32 | DIR_MODE, REG_MODE], [], ["/usr/a", "/usr/b"]),
+        (rpmtag.INT64, [2**64 - 1, 2**63], [], ["/usr/a", "/usr/b"]),
+        # A 32-bit mode is just as impossible; it is ignored rather than truncated.
+        (rpmtag.INT32, [2**16 | DIR_MODE, DIR_MODE], ["/usr/b"], ["/usr/a"]),
+        # The normal 16-bit encoding still sorts directories from files.
+        (rpmtag.INT16, [DIR_MODE, REG_MODE], ["/usr/a"], ["/usr/b"]),
+        (rpmtag.INT16, [0xFFFF, 0], [], ["/usr/a", "/usr/b"]),
+        # Fewer modes than files: the extra files are still listed.
+        (rpmtag.INT16, [DIR_MODE], ["/usr/a"], ["/usr/b"]),
+    ],
+)
+def test_file_modes_outside_16_bits_are_ignored(
+    mode_type: int, modes: list[int], dirs: list[str], files: list[str]
+) -> None:
+    blob = encode_header(
+        [
+            (rpmtag.NAME, rpmtag.STRING, "p"),
+            (rpmtag.VERSION, rpmtag.STRING, "1"),
+            (rpmtag.RELEASE, rpmtag.STRING, "1"),
+            (rpmtag.FILEMODES, mode_type, modes),
+            (rpmtag.DIRINDEXES, rpmtag.INT32, [0, 0]),
+            (rpmtag.BASENAMES, rpmtag.STRING_ARRAY, ["a", "b"]),
+            (rpmtag.DIRNAMES, rpmtag.STRING_ARRAY, ["/usr/"]),
+        ]
+    )
+    info = header_to_info(Header(blob), os_info=None, location="/x", backend="t", warn=print)
+    assert info is not None
+    assert info.record.files == files
+    assert info.record.directories == dirs
+
+
 def test_parse_source_rpm():
     assert parse_source_rpm("bash-5.2.26-3.fc40.src.rpm") == ("bash", "5.2.26-3.fc40")
     assert parse_source_rpm("foo-bar-1.0-1.nosrc.rpm") == ("foo-bar", "1.0-1")
