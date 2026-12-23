@@ -8,6 +8,25 @@ pre-releases, e.g. `2.1.0rc1`).
 The release workflow copies the section whose heading matches the pushed tag
 (`## [X.Y.Z]`) into the GitHub release notes.
 
+## [Unreleased]
+
+### Security
+
+- Codacy CLI tooling (CI only, not shipped): patched copies of the transitive
+  dependencies flagged since 2.1.1, all pinned through overrides in
+  `.github/codacy/package.json`:
+  - es-toolkit 1.54.0 (GHSA-mc5p-3gj7-h877, `compat` `template` compiles
+    attacker-controlled options into executable source).
+  - semver 5.7.3, 6.3.2 and 7.8.6 (GHSA-rfgr-cjwv-66j6, ReDoS in range parsing).
+    This is the advisory Scorecard's Vulnerabilities check reported.
+  - domutils 4.1.2 with htmlparser2 12.0.0 (GHSA-42h4-gpjh-8xhf and related
+    advisories), parse5 8.1.1 (GHSA-wp8c-jm64-5g84) and postcss-selector-parser 7.2.1
+    (GHSA-67xj-gfww-g738). These sit in the ESLint and Stylelint tool trees, which the
+    codacy job never runs.
+
+  `npm audit` reports 0 vulnerabilities, and OSV has no advisory for any of the 1,643
+  locked packages.
+
 ## [2.1.1] - 2026-12-11
 
 A patch release: a crash fix in the rpm reader found by fuzzing, the daily intel bundle
